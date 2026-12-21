@@ -1,0 +1,34 @@
+name: Monitor independente (status público)
+
+# Arquitetura H: roda no repositório PÚBLICO (minutos gratuitos) e lê SOMENTE o status.json publicado.
+# Sem segredos e sem permissão de escrita. INATIVO até a variável WATCHDOG_ENABLED = "true".
+# Frequência aprovada pelo Ghost (E3B): a cada 15 min, fora dos minutos de pico.
+
+on:
+  schedule:
+    - cron: "4,19,34,49 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: watchdog
+  cancel-in-progress: true
+
+jobs:
+  watchdog:
+    if: vars.WATCHDOG_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Avaliar o status publicado (atraso, falhas, autenticação, divergência)
+        env:
+          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+        run: |
+          case "$PUBLIC_URL" in https://*) ;; *) echo "PUBLIC_URL ausente ou não https"; exit 1;; esac
+          python3 ops/watchdog.py --status "${PUBLIC_URL%/}/status.json" --max-age-min 75 --summary "$GITHUB_STEP_SUMMARY"

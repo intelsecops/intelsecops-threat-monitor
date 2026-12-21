@@ -1,0 +1,29 @@
+name: CI (testes)
+
+on:
+  push:
+    branches-ignore: [main]   # na main, os testes já rodam dentro do workflow de coleta
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Testes unitários e de ponta a ponta (sem rede)
+        run: python -m unittest discover -s tests -v
+      - name: Pacote publicável (docs/) dentro da política
+        run: python ops/verify_public.py --package docs --template --marker ZZMARKER
+      - name: Actions fixadas por SHA completo (SEC-004)
+        run: |
+          bad=$(grep -hE '^\s*-?\s*uses:' .github/workflows/*.yml | grep -vE 'uses:\s*[^@]+@[0-9a-f]{40}(\s|$)' || true)
+          if [ -n "$bad" ]; then echo "Actions sem SHA completo:"; echo "$bad"; exit 1; fi

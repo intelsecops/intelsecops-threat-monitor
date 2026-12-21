@@ -1,0 +1,471 @@
+"""Orquestrador do pipeline (Sprint 03 — Entrega 2).
+
+Uso:
+  python -m pipeline.run --state state --out build/site --history build/history [--trigger schedule --run-id N]
+  python -m pipeline.run --offline-from docs/data.json --state S --out O      # sem rede: refaz pacote e status
+  python -m pipeline.run --rollback <generation_id> --state S --out O         # reconstrói a partir de um snapshot
+
+Etapas: trava → estado anterior validado → coleta (só fontes autorizadas e no horário) → validação
+por contrato → normalização e deduplicação → enriquecimento → política e sanitização
+(public_policy.build_public) → pacote → verificação integral → persistência → histórico → registro.
+
+Códigos de saída: 0 ok · 2 trava ocupada · 3 nenhum dado utilizável (nada publicado)
+· 4 pacote reprovado (nada publicado) · 5 rollback recusado · 10 pulado (geração recente; disparo redundante).
+"""
+import argparse
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "collector"))
+sys.path.insert(0, ROOT)
+
+import public_policy as pp  # noqa: E402
+
+from pipeline import PIPELINE_VERSION  # noqa: E402
+from pipeline import contracts as ct  # noqa: E402
+from pipeline import nvd as nvdx  # noqa: E402
+from pipeline import dedup as dd  # noqa: E402
+from pipeline import package as pk  # noqa: E402
+from pipeline import quality as q  # noqa: E402
+from pipeline.fetch import Fetcher, FetchError, redact  # noqa: E402
+from pipeline.history import History  # noqa: E402
+from pipeline.recover import (MAX_RECOVERIES, RECOVERY_WINDOW_H, RecoveryError, bootstrap_from_site,  # noqa: E402
+                             published_freshness, published_target, recent_recoveries)
+from pipeline.state import LockBusy, StateStore, new_generation_id  # noqa: E402
+
+VULN_SOURCES = ("CISA KEV", "NIST NVD")
+EXIT_OK, EXIT_LOCK, EXIT_NO_DATA, EXIT_INVALID, EXIT_ROLLBACK, EXIT_SKIPPED = 0, 2, 3, 4, 5, 10
+# E3C: motivos distintos de recusa da recuperação, para o alerta final
+EXIT_NO_PUBLICATION, EXIT_RECOVERY_LOOP = 6, 7
+
+
+class PipelineAbort(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def load_cfg():
+    return json.load(open(os.path.join(ROOT, "collector", "config.json"), encoding="utf-8"))
+
+
+class _Clock:
+    """Substitui `time` no módulo do coletor: as pausas de cortesia (limites do NVD) passam pelo
+    `sleep` do Fetcher, que é injetável nos testes."""
+
+    def __init__(self, sleep):
+        import time as _t
+        self.sleep, self.time, self.monotonic = sleep, _t.time, _t.monotonic
+
+
+def _collector():
+    """Coletores das fontes públicas (pipeline/public_sources.py): fazem parte da distribuição pública."""
+    from pipeline import public_sources as P
+    return P
+
+
+RESTRICTED = ("threatfox", "urlhaus", "bazaar", "otx", "ransomware")
+
+
+def _restricted():
+    """Coletores de fontes restritas: só existem no ambiente privado (arquitetura H). Na distribuição
+    pública o módulo não existe e essas fontes ficam sem coletor (e suspensas pela política)."""
+    if os.environ.get("INTELSECOPS_PUBLIC_ONLY") == "1":
+        return None
+    try:
+        os.environ.setdefault("INTELSECOPS_OUT", os.path.join(ROOT, "build", "_legacy_out_unused.json"))
+        import collector as RC  # noqa: E402
+        return RC
+    except ImportError:
+        return None
+
+
+class _NotIntegrated:
+    def __init__(self, name):
+        self.name = name
+
+    def __call__(self):
+        raise FetchError("not_run", "coletor não incluído nesta distribuição (fonte restrita, ambiente privado)")
+
+
+def _due(name, prev_sources, now, force):
+    p = prev_sources.get(name) or {}
+    if force or p.get("status") not in ("LIVE", "EMPTY", "DEGRADED"):
+        return True
+    nd = q.parse_ts(p.get("next_due"))
+    # E3C: tolerância de agenda. O pipeline roda nos minutos 7 e 37, e a próxima consulta é marcada a partir
+    # do fim da coleta anterior; sem folga, uma fonte de 30 min cairia para 60 min por alguns segundos.
+    grace = timedelta(minutes=max(2, ct.contract(name).interval_min // 6))
+    return nd is None or nd - grace <= now
+
+
+def collect(cfg, now, fetcher, prev_public, prev_sources, force=False):
+    """Coleta + validação por contrato. Devolve (registros_por_fonte, itens_validos, extras)."""
+    C = _collector()
+    C.NOW, C.PREV, C.RESULT, C.CFG = now, prev_public or {}, {}, cfg
+    C.time = _Clock(fetcher.sleep)
+    RC = _restricted()
+    if RC is not None:
+        RC.NOW, RC.PREV, RC.RESULT, RC.CFG = now, prev_public or {}, C.RESULT, cfg
+        RC.time = C.time
+    recs, items, extra = {}, {}, {"kev_catalog": (prev_public or {}).get("kev_catalog")}
+    names = list(cfg.get("publication", {}).get("sources", {}).keys())
+
+    def prev_items(name, key):
+        return [dict(x) for x in (prev_public or {}).get(key) or [] if x.get("_src") == name]
+
+    def attempt(name, fn):
+        c = ct.contract(name)
+        fetcher.current_source = name
+        C.http = fetcher.compat(retries=c.retries)
+        if RC is not None:
+            RC.http = C.http
+        try:
+            return {"items": fn(), "http": 200}
+        except FetchError as e:
+            return {"error": e}
+        except Exception as e:  # noqa: BLE001 — estrutura inesperada da resposta
+            return {"error": FetchError("parse", redact(f"{type(e).__name__}: {e}"))}
+
+    def handle(name, fn, reuse_key):
+        c, auth = ct.contract(name), ct.authorization(cfg, name)
+        due = _due(name, prev_sources, now, force)
+        outcome = attempt(name, fn) if auth["mode"] != "suspended" and due else None
+        rec, use_prev, valid = q.classify(c, auth["mode"], now, prev_sources.get(name), outcome, due=due)
+        rec["auth_label"] = auth["label"]
+        if outcome and "error" in outcome:
+            rec["error"] = redact(str(outcome["error"]))
+        recs[name] = rec
+        items[name] = valid if not use_prev else prev_items(name, reuse_key)
+        rec["count"] = len(items[name])
+        return rec
+
+    # vulnerabilidades
+    handle("CISA KEV", C.kev, "vulns")
+    if recs["CISA KEV"].get("kind") == "ok":
+        extra["kev_catalog"] = C.RESULT.get("kev_catalog")
+    nvd_stats = {}
+
+    def nvd_recent():          # CTI-010: publicadas e atualizadas recentemente (recortes declarados)
+        recs_, st = nvdx.nvd_recent(C.nvd_get, now, C.time.sleep, has_key=bool(C.NVD_KEY))
+        nvd_stats.update(st)
+        return C.tag(recs_, "NIST NVD")
+
+    handle("NIST NVD", nvd_recent, "vulns")
+    if nvd_stats:
+        extra["nvd_recent"] = nvd_stats
+    # avisos e notícias (só as autorizadas são consultadas; suspensas viram SUSPENDED sem rede)
+    for feed in cfg.get("rss", []):
+        handle(feed["name"], C.rss(feed), "news")
+    rfn = lambda n, attr: getattr(RC, attr) if RC is not None and hasattr(RC, attr) else _NotIntegrated(n)  # noqa: E731
+    for name, attr, key in (("abuse.ch ThreatFox", "threatfox", "iocs"), ("abuse.ch URLhaus", "urlhaus", "iocs"),
+                            ("abuse.ch MalwareBazaar", "bazaar", "iocs"), ("AlienVault OTX", "otx", "news"),
+                            ("Ransomware.live", "ransomware", "ransomware_totals")):
+        handle(name, rfn(name, attr), key)
+    for n in names:   # fonte da política sem coletor conhecido: registrada, nunca "saudável" por omissão
+        if n not in recs:
+            recs[n], _, _ = q.classify(ct.contract(n), ct.authorization(cfg, n)["mode"], now, prev_sources.get(n), None)
+            items[n] = []
+    extra["ransomware_agg"] = C.RESULT.get("ransomware_agg") if recs.get("Ransomware.live", {}).get("kind") == "ok" \
+        else (prev_public or {}).get("ransomware_agg")
+    return recs, items, extra
+
+
+def nvdx_fields():
+    return ("pub", "mod", "nvd_status", "cvss", "cvss_ver", "cvss_by", "cvss_all", "affected", "cpe", "refs", "cwe")
+
+
+def enrich(cfg, now, fetcher, recs, items, prev_public, prev_sources, force=False):
+    C = _collector()
+    vulns, dups = dd.merge_vulns(items.get("CISA KEV"), items.get("NIST NVD"))
+    kev_cves = [v["cve"] for v in vulns if v.get("_src") == "CISA KEV"]
+    # NVD como enriquecimento dos registros do KEV (respeita a política por campo em build_public)
+    if ct.authorization(cfg, "NIST NVD")["mode"] != "suspended" and kev_cves:
+        fetcher.current_source = "NIST NVD"
+        C.http = fetcher.compat(retries=ct.contract("NIST NVD").retries)
+        known = {v["cve"]: v for v in (prev_public or {}).get("vulns") or []}
+        known.update({v["cve"]: v for v in vulns if v.get("cvss_all") is not None})   # já veio da consulta recente
+        try:
+            enr, enr_stats = nvdx.nvd_detail_many(C.nvd_get, kev_cves, C.time.sleep, has_key=bool(C.NVD_KEY),
+                                                  prev=known, now=now)
+            recs.setdefault("NIST NVD", {})["enrichment"] = enr_stats
+        except Exception:  # noqa: BLE001 — enriquecimento parcial nunca derruba a geração
+            enr = {}
+        for v in vulns:
+            e = enr.get(v["cve"])
+            if e and v.get("_src") == "CISA KEV":
+                v.update({k: e.get(k) for k in nvdx_fields() + ("nvd_at", "nvd_stale") if k in e})
+                if "NIST NVD" not in v["prov"]:
+                    v["prov"].append("NIST NVD")
+    for v in vulns:
+        if v.get("_src") == "CISA KEV":
+            v["_vendor_from"] = "kev" if v.get("vendor") else None
+            v.setdefault("exp", "Sim (CISA KEV)")
+            v.setdefault("patch", v.get("action") or "Ver fabricante")
+        else:
+            v.update({"vendor": v.get("vendor") or "", "product": v.get("product") or "", "kev": v.get("kev"),
+                      "exp": "Não confirmada", "patch": "Ver fabricante", "name": v.get("name") or (v.get("desc") or "")[:120]})
+    # EPSS
+    c, auth = ct.contract("FIRST EPSS"), ct.authorization(cfg, "FIRST EPSS")
+    cves = [v["cve"] for v in vulns]
+    prev_ep = {v["cve"]: v for v in (prev_public or {}).get("vulns") or [] if v.get("epss") is not None}
+    new_cves = [x for x in cves if x not in prev_ep]
+    due = _due("FIRST EPSS", prev_sources, now, force) or bool(new_cves)
+    outcome = None
+    if auth["mode"] != "suspended" and due:
+        if not cves:
+            outcome = {"error": FetchError("not_run", "sem CVEs para consultar (KEV/NVD sem dados)")}
+        else:
+            fetcher.current_source = "FIRST EPSS"
+            C.http = fetcher.compat(retries=c.retries)
+            try:
+                ep = C.epss(cves)
+                outcome = {"items": [dict(v, cve=k) for k, v in ep.items()]}
+            except FetchError as e:
+                outcome = {"error": e}
+            except Exception as e:  # noqa: BLE001
+                outcome = {"error": FetchError("parse", redact(f"{type(e).__name__}: {e}"))}
+    rec, use_prev, valid = q.classify(c, auth["mode"], now, prev_sources.get("FIRST EPSS"), outcome, due=due)
+    rec["auth_label"] = auth["label"]
+    if outcome and "error" in outcome:
+        rec["error"] = redact(str(outcome["error"]))
+    recs["FIRST EPSS"] = rec
+    ep_map = {e["cve"]: e for e in valid} if valid else {k: {"epss": v["epss"], "pct": v.get("pct"), "date": v.get("epss_date")}
+                                                       for k, v in prev_ep.items()} if (use_prev or rec.get("reused")) else {}
+    for v in vulns:
+        e = ep_map.get(v["cve"])
+        if e:
+            v["epss"], v["pct"], v["epss_date"] = e["epss"], e.get("pct"), e.get("date")
+            if "FIRST EPSS" not in v["prov"]:
+                v["prov"].append("FIRST EPSS")
+        v["watch"] = C.watch_hits(" ".join(str(v.get(k) or "") for k in ("vendor", "product", "name", "desc")))
+        v["fprov"] = nvdx.provenance(v, v.get("_src"))
+    news_all = []
+    for f in cfg.get("rss", []):
+        news_all += items.get(f["name"]) or []
+    news_all += items.get("AlienVault OTX") or []
+    news, ndups = dd.dedup(news_all, dd.news_key)
+    for n in news:
+        full = pp.source_mode(cfg, n.get("_src", "")) == "full"
+        txt = (n.get("title") or "") + (" " + (n.get("summary") or "") if full else "")
+        n["br"] = bool(C.kw_hit(txt, cfg["brazil_keywords"]))
+        n["telecom"] = bool(C.kw_hit(txt, cfg["telecom_keywords"]))
+        n["watch"] = C.watch_hits(txt)
+        n["cats"] = [k for k, words in cfg["categories"].items() if C.kw_hit(txt, words)]
+    news.sort(key=lambda x: x.get("date") or "", reverse=True)
+    iocs, idups = dd.dedup(sum((items.get(n) or [] for n in ("abuse.ch ThreatFox", "abuse.ch URLhaus",
+                                                             "abuse.ch MalwareBazaar")), []), dd.ioc_key)
+    recs["FIRST EPSS"]["count"] = len(ep_map)
+    return vulns, news[:400], iocs, {"vulns": dups, "news": ndups, "iocs": idups}
+
+
+def source_urls(cfg):
+    C = _collector()
+    u = {"CISA KEV": C.KEV_URL, "NIST NVD": C.NVD_URL, "FIRST EPSS": C.EPSS_URL,
+         "abuse.ch ThreatFox": "https://threatfox.abuse.ch/", "abuse.ch URLhaus": "https://urlhaus.abuse.ch/",
+         "abuse.ch MalwareBazaar": "https://bazaar.abuse.ch/", "AlienVault OTX": "https://otx.alienvault.com/",
+         "Ransomware.live": (cfg.get("ransomware_live_urls") or [""])[0]}
+    u.update({f["name"]: f["url"] for f in cfg.get("rss", [])})
+    return u
+
+
+def public_sources(recs, cfg):
+    keep, urls = pp.SOURCE_FIELDS, source_urls(cfg)
+    out = {}
+    for n, r in recs.items():
+        r.setdefault("count", 0)
+        r["fetched_at"] = r.get("last_success")   # compatibilidade com a interface (idade da coleta válida)
+        r.setdefault("url", urls.get(n))
+        out[n] = {k: v for k, v in r.items() if k in keep}
+    return out
+
+
+def generate(cfg, docs, state_dir, out_dir, history_dir, now=None, fetcher=None, trigger="local", run_id=None,
+             force=False, markers=(), offline_public=None, attempt=None):
+    now = now or datetime.now(timezone.utc)
+    store = StateStore(state_dir, now, public_check=pp.assert_public_safe)
+    gen = new_generation_id(now, run_id, attempt)
+    started = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    store.acquire(gen)
+    log = {"generation_id": gen, "trigger": trigger, "run_id": run_id, "run_attempt": attempt, "started_at": started,
+           "result": None}
+    try:
+        prev, why = store.load_current()
+        log["previous_state"] = "válido" if prev else why
+        prev_public = (prev or {}).get("public") or {}
+        prev_sources = (prev or {}).get("sources") or {}
+        fetcher = fetcher or Fetcher(cache=dict((prev or {}).get("fetch_cache") or {}))
+        if offline_public is not None:
+            public = offline_public
+            recs = {n: dict(s) for n, s in (public.get("sources") or {}).items()}
+            for n, s in recs.items():
+                s.setdefault("auth", ct.authorization(cfg, n)["mode"])
+        else:
+            recs, items, extra = collect(cfg, now, fetcher, prev_public, prev_sources, force)
+            vulns, news, iocs, dups = enrich(cfg, now, fetcher, recs, items, prev_public, prev_sources, force)
+            log["duplicates_removed"] = dups
+            usable = [n for n in VULN_SOURCES if recs.get(n, {}).get("status") in ("LIVE", "EMPTY", "DEGRADED", "STALE")]
+            if not usable:
+                raise PipelineAbort(EXIT_NO_DATA, "nenhuma fonte de vulnerabilidade com dado utilizável; nada publicado")
+            raw = {"generated_at": started, "kev_catalog": extra.get("kev_catalog"), "sources": public_sources(recs, cfg),
+                   "vulns": vulns, "iocs": iocs, "news": news, "ransomware_agg": extra.get("ransomware_agg"),
+                   "run": {"event": trigger, "schedule": os.environ.get("RUN_SCHEDULE") or None, "run_id": run_id,
+                           "started_at": started, "generation_id": gen},
+                   "config": {"watchlist": list(cfg["watchlist"].keys()), "kev_days": cfg["kev_days"],
+                              "nvd_critical_days": cfg["nvd_critical_days"], "news_days": cfg["news_days"],
+                              # CTI-010: recortes declarados das últimas CVEs (não é cobertura global)
+                              "recent": {"pub_days": nvdx.WINDOW_PUB_DAYS, "mod_days": nvdx.WINDOW_MOD_DAYS,
+                                         "kev_days": nvdx.WINDOW_KEV_DAYS, "min_cvss": nvdx.RECENT_MIN_SCORE,
+                                         "mod_min_cvss": nvdx.MOD_MIN_SCORE,
+                                         "truncated": bool((extra.get("nvd_recent") or {}).get("truncated")),
+                                         "cvss_rule": nvdx.CVSS_RULE}}}
+            public = pp.build_public(raw, cfg)          # política + sanitização + barreira final
+        finished = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if offline_public is None else started
+        run = {"trigger": trigger, "run_id": run_id, "started_at": started, "finished_at": finished}
+        published = store.published()
+        manifest = pk.build(docs, out_dir, public,
+                            lambda sha: pk.build_status(public, recs, gen, run, published, sha))
+        probs = pk.verify_package(out_dir, cfg, markers)
+        if probs:
+            raise PipelineAbort(EXIT_INVALID, "pacote reprovado: " + "; ".join(probs[:5]))
+        store.save({"generation_id": gen, "generated_at": public.get("generated_at"), "sources": recs,
+                    "fetch_cache": fetcher.cache, "public": public, "pipeline_version": PIPELINE_VERSION})
+        if history_dir:
+            History(history_dir).record(public, now.date(), gen)
+        log.update(result="ok", finished_at=finished, files=len(manifest["files"]),
+                   states={n: r.get("status") for n, r in recs.items()},
+                   attempts=[{k: a.get(k) for k in ("source", "attempt", "status", "kind")} for a in fetcher.attempts])
+        return manifest
+    except PipelineAbort as e:
+        log.update(result="aborted", code=e.code, reason=str(e)[:300])
+        raise
+    finally:
+        log.setdefault("finished_at", datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        store.log_run(log)
+        store.release()
+
+
+def rollback(cfg, docs, state_dir, out_dir, generation_id, now=None, markers=()):
+    """Reconstrói o pacote a partir de um snapshot VÁLIDO (validado por schema, SHA-256 e política vigente).
+    Nunca usa a versão antiga do RISK-001: ela não existe no armazenamento (que só guarda pacotes sanitizados)."""
+    now = now or datetime.now(timezone.utc)
+    store = StateStore(state_dir, now, public_check=pp.assert_public_safe)
+    def refuse(msg):
+        store.audit("rollback_refused", generation_id=generation_id, reason=msg[:200])
+        return PipelineAbort(EXIT_ROLLBACK, f"rollback recusado: {msg}")
+    try:
+        snap = store.load_snapshot(generation_id)
+    except (OSError, ValueError) as e:
+        raise refuse(str(e)) from None
+    if (snap["public"].get("public_policy") or {}).get("version") != pp.POLICY_VERSION:
+        raise refuse("snapshot de outra versão da política pública")
+    run = {"trigger": "rollback", "run_id": None, "started_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "finished_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "restored_generation": generation_id}
+    manifest = pk.build(docs, out_dir, snap["public"],
+                        lambda sha: pk.build_status(snap["public"], snap["sources"], generation_id, run,
+                                                    store.published(), sha))
+    probs = pk.verify_package(out_dir, cfg, markers)
+    if probs:
+        raise refuse("; ".join(probs[:5]))
+    store.audit("rollback_built", generation_id=generation_id)
+    return manifest
+
+
+def should_skip(store, minutes):
+    """Disparo redundante (E3B, correção do Ghost): decide pela ÚLTIMA PUBLICAÇÃO VERIFICADA — geração e
+    idade dos dados publicados —, nunca pela última geração construída. Uma geração recente cujo deploy ou
+    cuja verificação falhou não impede o disparo redundante: o site continua desatualizado."""
+    gen, age = published_freshness(store)
+    if gen is None:
+        return False, {"reason": f"gera: {age}"}
+    cur, _ = store.load_current()
+    pending = bool(cur and cur.get("generation_id") != gen)
+    info = {"published_generation": gen, "published_age_min": round(age, 1),
+            "built_not_published": cur.get("generation_id") if pending else None}
+    if age < minutes:
+        return True, {**info, "reason": f"publicação verificada com menos de {minutes} min"}
+    return False, {**info, "reason": f"publicação verificada com {round(age)} min (limite {minutes})"}
+
+
+def start_recovery(store):
+    """Republicação automática da última publicação verificada, com trava contra ciclos: no máximo
+    MAX_RECOVERIES recuperações por RECOVERY_WINDOW_H horas. Tudo auditado."""
+    target = published_target(store)
+    if not target:
+        pub = (store.published() or {}).get("generation_id")
+        if pub:      # há registro de publicação, mas o snapshot dela foi recusado (adulterado, ausente, inválido)
+            store.audit("recovery_refused", reason="snapshot da publicação verificada recusado", generation_id=pub)
+            print("rollback recusado: snapshot da última publicação verificada recusado", file=sys.stderr)
+            return EXIT_ROLLBACK
+        store.audit("recovery_refused", reason="sem publicação verificada")
+        print("rollback recusado: sem publicação verificada com snapshot válido", file=sys.stderr)
+        return EXIT_NO_PUBLICATION
+    n = recent_recoveries(store)
+    if n >= MAX_RECOVERIES:
+        store.audit("recovery_loop_blocked", target=target, recent=n, window_h=RECOVERY_WINDOW_H)
+        print(f"ALERTA CRÍTICO: {n} recuperações nas últimas {RECOVERY_WINDOW_H} h; nova recuperação bloqueada "
+              "para evitar ciclo. Intervenção humana necessária.", file=sys.stderr)
+        return EXIT_RECOVERY_LOOP
+    store.audit("recovery_started", target=target)
+    return target
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--state", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--history")
+    ap.add_argument("--docs", default=os.path.join(ROOT, "docs"))
+    ap.add_argument("--trigger", default=os.environ.get("RUN_EVENT") or "local")
+    ap.add_argument("--run-id", default=os.environ.get("RUN_ID") or None)
+    ap.add_argument("--run-attempt", default=os.environ.get("RUN_ATTEMPT") or None)
+    ap.add_argument("--force-all", action="store_true")
+    ap.add_argument("--offline-from")
+    ap.add_argument("--rollback")
+    ap.add_argument("--rollback-published", action="store_true",
+                    help="republicar a última publicação verificada (após falha de deploy ou de verificação)")
+    ap.add_argument("--bootstrap-url", default=os.environ.get("PUBLIC_URL") or None,
+                    help="com o estado vazio (cache perdido), recuperar o último pacote publicado verificável")
+    ap.add_argument("--marker", action="append", default=[])
+    ap.add_argument("--skip-if-fresh-min", type=int, default=0,
+                    help="disparo redundante: não gera nova geração se a última válida tiver menos de N minutos")
+    a = ap.parse_args(argv)
+    cfg = load_cfg()
+    if a.bootstrap_url:
+        try:
+            if bootstrap_from_site(StateStore(a.state, public_check=pp.assert_public_safe), a.bootstrap_url):
+                print("estado recuperado do site publicado", file=sys.stderr)
+        except RecoveryError as e:
+            print(f"recuperação pelo site não realizada: {e}", file=sys.stderr)   # segue: coleta completa
+    if a.rollback_published:
+        rc = start_recovery(StateStore(a.state, public_check=pp.assert_public_safe))
+        if isinstance(rc, int):
+            return rc
+        a.rollback = rc
+    if a.skip_if_fresh_min and not a.rollback:
+        skip, info = should_skip(StateStore(a.state, public_check=pp.assert_public_safe), a.skip_if_fresh_min)
+        print(json.dumps({"skipped": skip, **info}, ensure_ascii=False), file=sys.stdout if skip else sys.stderr)
+        if skip:
+            return EXIT_SKIPPED
+    try:
+        if a.rollback:
+            m = rollback(cfg, a.docs, a.state, a.out, a.rollback, markers=a.marker)
+        else:
+            off = json.load(open(a.offline_from, encoding="utf-8")) if a.offline_from else None
+            m = generate(cfg, a.docs, a.state, a.out, a.history, trigger=a.trigger, run_id=a.run_id,
+                         force=a.force_all, markers=a.marker, offline_public=off, attempt=a.run_attempt)
+    except LockBusy as e:
+        print(f"trava ocupada: {e}", file=sys.stderr)
+        return EXIT_LOCK
+    except PipelineAbort as e:
+        print(str(e), file=sys.stderr)
+        return e.code
+    print(json.dumps({"generation_id": m["generation_id"], "arquivos": len(m["files"])}, ensure_ascii=False))
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())

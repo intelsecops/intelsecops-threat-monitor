@@ -1,0 +1,71 @@
+{
+  "_doc": "SEC-006: única lista de imagens aceitas no pacote público. Caminho relativo ao diretório publicado (docs/). Para aprovar um novo ativo, siga o procedimento SEC-006 (validação de PNG).",
+  "version": 1,
+  "approved_at": "2026-12-20",
+  "approved_by_role": "Direção da IntelSecOps (aprovação visual da Sprint 02, Entrega 4)",
+  "assets": [
+    {
+      "path": "assets/brand/apple-touch-icon.png",
+      "sha256": "8eb0aa6225bdfcc41e7da81b47dec4e94295570bd1f201ca62d3533bcc88dbc2",
+      "bytes": 6332,
+      "width": 180,
+      "height": 180,
+      "bit_depth": 8,
+      "color_type": 2
+    },
+    {
+      "path": "assets/brand/favicon-32.png",
+      "sha256": "1d63347a9c85e4fb17dbfa7127b4dc4b8779d1ac6ad98f70aa3a6e6d75b0cf01",
+      "bytes": 1147,
+      "width": 32,
+      "height": 32,
+      "bit_depth": 8,
+      "color_type": 6
+    },
+    {
+      "path": "assets/brand/icon-192.png",
+      "sha256": "04119c33a102481cb70914aa71f3a474a03494bc11189ac6f5f38da5c77f9bbc",
+      "bytes": 10004,
+      "width": 192,
+      "height": 192,
+      "bit_depth": 8,
+      "color_type": 6
+    },
+    {
+      "path": "assets/brand/icon-512.png",
+      "sha256": "39204203133b4351bc7ddbcdf764452829f9643a23ceb253b88a1552256c0abc",
+      "bytes": 44270,
+      "width": 512,
+      "height": 512,
+      "bit_depth": 8,
+      "color_type": 6
+    },
+    {
+      "path": "assets/brand/intelsecops-logo-horizontal.png",
+      "sha256": "309b0fc0c7fa07e02fdf3070743d2b9e5e9236af6bccba52d34be65a5f430a2b",
+      "bytes": 29773,
+      "width": 666,
+      "height": 235,
+      "bit_depth": 8,
+      "color_type": 6
+    },
+    {
+      "path": "assets/brand/intelsecops-logo-horizontal@2x.png",
+      "sha256": "2650bad1bc739894b333d66dd2a6ceafb827d625b6d00d5ae8ec91abe8b71372",
+      "bytes": 149142,
+      "width": 1332,
+      "height": 470,
+      "bit_depth": 8,
+      "color_type": 6
+    },
+    {
+      "path": "assets/brand/intelsecops-simbolo.png",
+      "sha256": "a236600e9968ce8f7963e56c46420d531ea86f44f62f91b54e753880e8d4cd50",
+      "bytes": 15760,
+      "width": 243,
+      "height": 243,
+      "bit_depth": 8,
+      "color_type": 6
+    }
+  ]
+}

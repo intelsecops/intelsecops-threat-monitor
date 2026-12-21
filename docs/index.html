@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>IntelSecOps | Global Threat Monitor</title>
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/brand/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="assets/brand/icon-192.png">
+<link rel="apple-touch-icon" href="assets/brand/apple-touch-icon.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#main">Ir para o conteúdo</a>
+<div class="shell" id="shell">
+ <aside class="side" id="side" aria-label="Navegação principal">
+  <div class="side-head">
+   <span class="brand-full"><img class="logo-h" src="assets/brand/intelsecops-logo-horizontal@2x.png" width="666" height="235" alt="IntelSecOps"><small>Global Threat Monitor</small></span>
+   <img class="brand-sym" src="assets/brand/intelsecops-simbolo.png" width="243" height="243" alt="IntelSecOps">
+  </div>
+  <nav id="nav" aria-label="Módulos"></nav>
+  <div class="side-foot" id="navFoot"></div>
+ </aside>
+ <div class="scrim" id="scrim" hidden></div>
+
+ <div class="col">
+  <header class="hdr">
+   <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="Abrir menu" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+   <span class="brand-m"><img class="logo-h" src="assets/brand/intelsecops-logo-horizontal@2x.png" width="666" height="235" alt="IntelSecOps"></span>
+   <div class="hdr-title"><h1 id="vt">Visão geral</h1><p id="meta" class="meta">Carregando dados…</p></div>
+   <div class="hdr-actions">
+    <button type="button" class="btn" id="refresh" title="Verifica se há um data.json mais recente no servidor. Não dispara uma nova coleta."><span class="bi" data-ic="refresh"></span><span class="bl">Verificar atualização</span></button>
+    <button type="button" class="btn btn-primary" id="csvAll" aria-describedby="csvWhy"><span class="bi" data-ic="download"></span><span class="bl">Exportar CSV</span></button>
+    <span class="csv-why" id="csvWhy" role="status"></span>
+    <div class="more-wrap"><button type="button" class="icon-btn more-btn" id="moreBtn" aria-label="Mais ações" aria-haspopup="true" aria-expanded="false" aria-controls="moreMenu"><span class="bi" data-ic="more"></span></button>
+     <div class="more-menu" id="moreMenu" hidden><button type="button" id="csvM"><span class="bi" data-ic="download"></span><span>Exportar CSV<small id="csvMWhy"></small></span></button><a href="#sources" id="srcM"><span class="bi" data-ic="sources"></span><span>Status das fontes</span></a></div></div>
+   </div>
+  </header>
+
+  <section class="coverage" id="coverage" aria-label="Cobertura das fontes"></section>
+  <div class="fbar" id="filterbar" role="region" aria-label="Filtros do módulo"></div>
+
+  <main id="main" tabindex="-1">
+   <!-- Visão geral (Sprint 02) -->
+   <section class="view" id="overview" aria-labelledby="vt">
+    <div class="kpis" id="kpis"></div>
+    <div class="work">
+     <section class="pane span8 prio-pane" aria-labelledby="hPrio">
+      <div class="pane-h"><h2 id="hPrio">Prioridades para revisão</h2><a class="more" id="prioMore" href="#vulns"></a></div>
+      <div id="prioList"></div>
+      <a class="more m-only2" id="prioMoreM" href="#vulns"></a>
+     </section>
+     <section class="pane span4" aria-labelledby="hVen">
+      <div class="pane-h"><h2 id="hVen">Fabricantes no KEV</h2><span class="pane-sub" id="venSub"></span></div>
+      <div id="venList"></div>
+     </section>
+     <section class="pane span8" aria-labelledby="hSeries">
+      <div class="pane-h"><h2 id="hSeries">Adições ao KEV por dia</h2><span class="pane-sub" id="seriesSub"></span></div>
+      <div id="series" class="chart"></div>
+     </section>
+     <section class="pane span4" id="advPane" aria-labelledby="hAdv" tabindex="-1">
+      <div class="pane-h"><h2 id="hAdv">Avisos oficiais</h2><span class="pane-sub" id="advSub"></span></div>
+      <div id="advList"></div>
+     </section>
+     <section class="pane span12 latest-pane" id="latestPane" aria-labelledby="hLatest">
+      <div class="pane-h lt-head" id="latestHead"><h2 id="hLatest">Últimas CVEs coletadas</h2></div>
+      <div id="latestBody"></div>
+     </section>
+    </div>
+   </section>
+
+   <!-- Vulnerabilidades (Sprint 02) -->
+   <section class="view" id="vulns" aria-labelledby="vt">
+    <div class="vhead"><p class="vcount" id="vCount" role="status"></p><details class="def"><summary>Como a prioridade é calculada</summary><p id="vDef"></p></details></div>
+    <div class="tbl-wrap" id="vWrap"><table class="vt" id="tV"></table></div>
+   </section>
+
+   <!-- Demais módulos: conteúdo da RC2.1, sem redesign nesta entrega -->
+   <section class="view mod" id="ransom" aria-labelledby="vt"><div class="mod-root" id="m-ransom"></div></section>
+   <section class="view mod" id="actors" aria-labelledby="vt"><div class="mod-root" id="m-actors"></div></section>
+   <section class="view mod" id="iocs" aria-labelledby="vt"><div class="mod-root" id="m-iocs"></div></section>
+   <section class="view mod" id="brasil" aria-labelledby="vt"><div class="mod-root" id="m-brasil"></div></section>
+   <section class="view mod" id="watch" aria-labelledby="vt"><div class="mod-root" id="m-watch"></div></section>
+   <section class="view mod" id="hunt" aria-labelledby="vt"><div class="mod-root" id="m-hunt"></div></section>
+   <section class="view mod" id="brief" aria-labelledby="vt"><div class="mod-root" id="m-brief"></div></section>
+   <section class="view mod" id="sources" aria-labelledby="vt"><div class="mod-root" id="m-sources"></div></section>
+  </main>
+  <footer class="notice" id="notices"></footer>
+ </div>
+</div>
+
+<div class="panel-scrim" id="panelScrim" hidden></div>
+<aside class="panel" id="panel" role="dialog" aria-modal="true" aria-labelledby="pT" hidden>
+ <div class="panel-h"><div><h2 id="pT" class="mono"></h2><p id="pS" class="meta"></p></div><button type="button" class="icon-btn" id="pX" aria-label="Fechar detalhes"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2"/></svg></button></div>
+ <div class="panel-b" id="pB"></div>
+</aside>
+<dialog id="dlg"><div class="dh"><div><h3 id="dT" class="m0"></h3><div id="dS" class="note"></div></div><button id="dX" aria-label="Fechar">✕</button></div><div class="db" id="dB"></div></dialog>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

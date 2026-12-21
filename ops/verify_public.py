@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Verifica o que seria publicado no GitHub Pages contra a política pública.
+
+Uso:
+  python3 ops/verify_public.py docs/data.json            # só o data.json
+  python3 ops/verify_public.py --package build/site       # pacote final: exige data.json e status.json
+  python3 ops/verify_public.py --package docs --template  # modelo do site, antes da 1ª coleta
+  opções: [--config collector/config.json] [--marker TEXTO ...]
+
+Sem rede. Sai com código 1 se encontrar problema.
+
+data.json: formato atual (schema 2), sem listagem de vítimas, sem chave proibida, sem link com
+esquema não permitido, sem item de fonte suspensa, sem campo de enriquecimento retido,
+agregados com k, marcadores.
+
+Pacote (--package): além do data.json, cada arquivo do diretório publicado:
+- só extensões esperadas (.html, .js, .css, .json, .png);
+- nenhum link simbólico e nenhum caminho resolvido fora do diretório;
+- PNG só nos caminhos exatos de ops/brand_assets.json, com SHA-256 aprovado e validação
+  completa (ops/png_check.py, SEC-006);
+- nenhum IPv4 real em texto (permitidos só os blocos de documentação RFC 5737 e loopback);
+  no data.json, IPs só podem existir em iocs[].v (exibidos com defang pelo painel); nome e
+  descrição de CVE ficam fora porque trazem versões no formato a.b.c.d;
+- nenhum recurso externo carregado pelo HTML (script/link/img com http(s));
+- nenhuma chave proibida ou URL perigosa em qualquer JSON;
+- nenhum marcador informado.
+"""
+import argparse
+import ipaddress
+import json
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "collector"))
+import public_policy as pp  # noqa: E402
+
+ALLOWED_EXT = {".html", ".js", ".css", ".json", ".png"}
+# SEC-006 (Sprint 03): imagens só nos caminhos exatos de ops/brand_assets.json, com o SHA-256 aprovado
+# e validação completa por ops/png_check.py (biblioteca padrão, sem dependência opcional).
+import hashlib  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "ops"))
+import png_check  # noqa: E402
+BRAND_MANIFEST = os.path.join(ROOT, "ops", "brand_assets.json")
+
+
+def load_brand_manifest(path=BRAND_MANIFEST):
+    m = json.load(open(path, encoding="utf-8"))
+    out = {}
+    for a in m.get("assets") or []:
+        rel = a["path"]
+        if rel.startswith("/") or ".." in rel.split("/") or not rel.startswith("assets/brand/") or not rel.endswith(".png"):
+            raise ValueError(f"manifesto de ativos com caminho inválido: {rel}")
+        out[rel] = a
+    return out
+
+
+def check_png(path, rel, manifest):
+    """Valida um PNG do pacote. rel = caminho relativo ao diretório publicado, com '/'."""
+    out = []
+    entry = manifest.get(rel)
+    if entry is None:
+        return ["PNG fora da lista de ativos aprovados (ops/brand_assets.json)"]
+    try:
+        data = png_check.read_file_nofollow(path)
+        info = png_check.validate_png_bytes(data)
+    except png_check.PNGError as e:
+        return [f"PNG inválido: {e}"]
+    except OSError as e:
+        return [f"PNG ilegível: {e.__class__.__name__}"]
+    if hashlib.sha256(data).hexdigest() != entry.get("sha256"):
+        out.append("PNG difere do ativo aprovado (SHA-256)")
+    for k in ("width", "height", "bit_depth", "color_type"):
+        if k in entry and entry[k] != info[k]:
+            out.append(f"PNG com {k} diferente do aprovado")
+    return out
+
+
+DOC_NETS = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "127.0.0.0/8")]
+IPV4 = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])")
+EXTERNAL_LOAD = re.compile(r"<(script|link|img|iframe|source)\b[^>]*(src|href)\s*=\s*[\"']?\s*(https?:)?//", re.I)
+
+
+def real_ipv4s(text):
+    out = []
+    for m in IPV4.finditer(text):
+        try:
+            ip = ipaddress.ip_address(m.group(1))
+        except ValueError:
+            continue  # ex.: números de versão com octeto > 255
+        if not any(ip in n for n in DOC_NETS):
+            out.append(str(ip))
+    return out
+
+
+def check_data(d, cfg, markers):
+    problems = []
+    if d.get("schema_version") != pp.SCHEMA_VERSION:
+        problems.append(f"schema_version={d.get('schema_version')} (esperado {pp.SCHEMA_VERSION})")
+    if "ransomware" in d:
+        problems.append("chave 'ransomware' (listagem) presente")
+    try:
+        pp.assert_public_safe(d, extra_markers=markers)
+    except ValueError as e:
+        problems.append(str(e))
+    for kind in ("vulns", "iocs", "news"):
+        for it in d.get(kind) or []:
+            if pp.source_mode(cfg, it.get("_src", "")) == "suspended":
+                problems.append(f"{kind}: item de fonte suspensa ({it.get('_src')})")
+                break
+    for src, fields in pp.ENRICHMENT_FIELDS.items():
+        if pp.source_mode(cfg, src) != "full":
+            for v in d.get("vulns") or []:
+                if v.get("_src") != src and any(f in v for f in fields):
+                    problems.append(f"vulns: campo de {src} retido presente ({v.get('cve')})")
+                    break
+    for n in d.get("news") or []:
+        if pp.source_mode(cfg, n.get("_src", "")) == "links_only":
+            extra = set(n) - set(pp.NEWS_FIELDS_LINKS)
+            if extra:
+                problems.append(f"news links_only com campos extras {sorted(extra)}")
+                break
+    agg = d.get("ransomware_agg")
+    if agg:
+        k = int(cfg.get("publication", {}).get("k_min", 3))
+        for dim, blocks in (agg.get("views") or {}).items():
+            for b in blocks:
+                if any(r.get("n", 0) < k for r in b.get("rows", [])):
+                    problems.append(f"agregado {dim} {b.get('week')} com célula < k")
+    # IPs só podem existir em iocs[].v. Nome e descrição de CVE (texto do KEV/NVD) ficam fora da
+    # varredura porque trazem números de versão no formato a.b.c.d (ex.: "8.6.1.0 through 8.6.2.2").
+    scan = {k: v for k, v in d.items() if k not in ("iocs", "vulns")}
+    # E3B: versões afetadas e CPE também trazem números no formato a.b.c.d.
+    scan["vulns"] = [{k: v for k, v in x.items() if k not in ("name", "desc", "affected", "cpe")}
+                     for x in d.get("vulns") or []]
+    ips = real_ipv4s(json.dumps(scan, ensure_ascii=False))
+    if ips:
+        problems.append(f"data.json: IPv4 real fora de iocs[]: {len(set(ips))} endereço(s)")
+    return problems
+
+
+HQ_STATES = {"experimental", "em_revisao", "validada_laboratorio", "validada_ambiente_autorizado",
+             "revisao_pendente", "descontinuada"}
+HQ_ENVS = {None, "laboratorio", "ambiente_autorizado"}
+HQ_EVIDENCE = re.compile(r"^EV-[A-Z0-9-]{1,40}$")
+HQ_ID = re.compile(r"^HS-\d{3}-Q\d{2}$")
+
+
+def check_curated(d):
+    """HUNT-003: curadoria de hunting publicada só no formato por consulta, sem dados internos."""
+    problems = []
+    hunts = d.get("hunting") or []
+    if hunts and d.get("hunting_schema") != 2:
+        return ["hunting no formato legado (h.q/h.tested); migre com ops/migrate_hunting.py"]
+    ids = set()
+    for h in hunts:
+        sid = h.get("id", "")
+        if not re.fullmatch(r"HS-\d{3}", sid) or "q" in h or "tested" in h:
+            problems.append(f"hunting {sid or '?'}: cenário fora do formato por consulta")
+        for q in h.get("queries") or []:
+            qid = q.get("id", "")
+            if not HQ_ID.fullmatch(qid) or q.get("scenario_id") != sid or qid in ids:
+                problems.append(f"hunting {qid or '?'}: ID ausente, repetido ou de outro cenário")
+            ids.add(qid)
+            if q.get("state") not in HQ_STATES:
+                problems.append(f"hunting {qid}: estado desconhecido")
+            if q.get("owner") is not None:
+                problems.append(f"hunting {qid}: responsável nominal não pode ser publicado")
+            ev = q.get("evidence_ref")
+            if ev is not None and not HQ_EVIDENCE.fullmatch(str(ev)):
+                problems.append(f"hunting {qid}: referência de evidência fora do formato opaco EV-…")
+            if q.get("environment") not in HQ_ENVS:
+                problems.append(f"hunting {qid}: ambiente com detalhe não publicável")
+            pv = q.get("platform_version")
+            if pv is not None and (len(str(pv)) > 40 or re.search(r"[@\\]|https?:|\.(local|intra|corp|lan)\b|\d+\.\d+\.\d+\.\d+", str(pv))):
+                problems.append(f"hunting {qid}: versão da plataforma com detalhe não publicável")
+            if not isinstance(q.get("code"), str) or not q.get("code"):
+                problems.append(f"hunting {qid}: consulta sem texto")
+    return problems
+
+
+STATIC_REQUIRED = ["index.html", "app.js", "app.css", "curated.json"]
+GENERATED_REQUIRED = ["data.json", "status.json"]
+
+
+def check_package(dirpath, cfg, markers, manifest=None, require=()):
+    """`require`: arquivos que precisam existir. Pacote final (publicação): estáticos + gerados.
+    Modelo do site (`docs/` numa distribuição limpa, antes da 1ª coleta): só os estáticos."""
+    problems, files = [], []
+    for req in require:
+        if not os.path.isfile(os.path.join(dirpath, req)):
+            problems.append(f"{req}: arquivo obrigatório ausente do pacote")
+    try:
+        manifest = load_brand_manifest() if manifest is None else manifest
+    except (OSError, ValueError, KeyError) as e:
+        # sem manifesto válido nenhuma imagem pode ser aprovada
+        problems.append(f"manifesto de ativos indisponível ou inválido: {e.__class__.__name__}")
+        manifest = {}
+    root_real = os.path.realpath(dirpath)
+    if os.path.islink(dirpath):
+        problems.append("diretório publicado é um link simbólico")
+    seen_png = set()
+    for base, dirs, names in os.walk(dirpath, followlinks=False):
+        for dname in list(dirs):
+            if os.path.islink(os.path.join(base, dname)):
+                problems.append(f"{os.path.relpath(os.path.join(base, dname), dirpath)}: link simbólico não permitido")
+                dirs.remove(dname)
+        for name in names:
+            path = os.path.join(base, name)
+            rel = os.path.relpath(path, dirpath)
+            files.append(rel)
+            if os.path.islink(path):
+                problems.append(f"{rel}: link simbólico não permitido")
+                continue
+            real = os.path.realpath(path)
+            if os.path.commonpath([real, root_real]) != root_real:
+                problems.append(f"{rel}: caminho resolvido fora do diretório publicado")
+                continue
+            ext = os.path.splitext(name)[1].lower()
+            if ext not in ALLOWED_EXT:
+                problems.append(f"{rel}: extensão não esperada no pacote público")
+                continue
+            if ext == ".png":
+                relp = rel.replace(os.sep, "/")
+                seen_png.add(relp)
+                problems += [f"{rel}: {p}" for p in check_png(path, relp, manifest)]
+                continue
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+            for m in markers:
+                if m and m in text:
+                    problems.append(f"{rel}: marcador encontrado")
+            if ext == ".html" and EXTERNAL_LOAD.search(text):
+                problems.append(f"{rel}: carrega recurso externo")
+            if re.search(r"\bhref\s*=\s*[\"']?\s*javascript:", text, re.I):
+                problems.append(f"{rel}: href javascript:")
+            if name == "data.json":
+                problems += [f"{rel}: {p}" for p in check_data(json.loads(text), cfg, markers)]
+                continue
+            if ext == ".json":
+                try:
+                    pp.assert_public_safe(json.loads(text), extra_markers=markers)
+                except ValueError as e:
+                    problems.append(f"{rel}: {e}")
+                if name == "curated.json":
+                    problems += [f"{rel}: {p}" for p in check_curated(json.loads(text))]
+            ips = real_ipv4s(text)
+            if ips:
+                problems.append(f"{rel}: IPv4 real em texto publicado: {len(set(ips))} endereço(s)")
+    for missing in sorted(set(manifest) - seen_png):
+        problems.append(f"{missing}: ativo aprovado ausente do pacote")
+    return sorted(files), problems
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("data", nargs="?")
+    ap.add_argument("--package")
+    ap.add_argument("--config", default=os.path.join(ROOT, "collector", "config.json"))
+    ap.add_argument("--marker", action="append", default=[])
+    ap.add_argument("--template", action="store_true",
+                    help="modelo do site (sem dados gerados): exige só os arquivos estáticos")
+    a = ap.parse_args()
+    cfg = json.load(open(a.config, encoding="utf-8"))
+    if a.package:
+        req = STATIC_REQUIRED + ([] if a.template else GENERATED_REQUIRED)
+        files, problems = check_package(a.package, cfg, a.marker, require=req)
+        report = {"pacote": a.package, "arquivos": files, "problemas": problems}
+    else:
+        d = json.load(open(a.data, encoding="utf-8"))
+        problems = check_data(d, cfg, a.marker)
+        susp = [n for n, s in (d.get("sources") or {}).items() if s.get("status") == "SUSPENDED"]
+        report = {"arquivo": a.data, "generated_at": d.get("generated_at"),
+                  "politica": (d.get("public_policy") or {}).get("version"),
+                  "vulns": len(d.get("vulns") or []), "iocs": len(d.get("iocs") or []),
+                  "news": len(d.get("news") or []), "ransomware_agg": bool(d.get("ransomware_agg")),
+                  "fontes_suspensas": len(susp), "problemas": problems}
+    report["resultado"] = "APROVADO" if not problems else "REPROVADO"
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == "__main__":
+    main()
