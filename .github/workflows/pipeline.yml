@@ -7,7 +7,7 @@ name: Pipeline de publicação (Sprint 03)
 
 on:
   schedule:
-    - cron: "7,37 * * * *"        # principal: fora dos minutos de pico; não presume solução do OPS-001
+    - cron: "8,38 * * * *"        # principal: fora dos minutos de pico; não presume solução do OPS-001
     - cron: "22,52 * * * *"       # redundante: só gera se a última geração válida tiver 20 min ou mais
   workflow_dispatch:
     inputs:
