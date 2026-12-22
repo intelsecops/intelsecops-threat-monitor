@@ -1,4 +1,6 @@
 name: Pipeline de publicação (Sprint 03)
+# Nome da execução identifica os disparos do agendador externo (o Worker reconcilia o limite de tentativas pelo histórico)
+run-name: ${{ inputs.origem == 'agendador-externo' && 'Pipeline de publicação (agendador-externo)' || 'Pipeline de publicação (Sprint 03)' }}
 
 # INATIVO por padrão. Nada é coletado nem publicado enquanto a variável do repositório
 # PIPELINE_ENABLED não for "true" (Settings → Secrets and variables → Actions → Variables).
@@ -15,6 +17,14 @@ on:
         description: "Republicar um snapshot válido (identificador da geração). Vazio = geração normal."
         required: false
         default: ""
+      origem:
+        description: "Origem do disparo (preenchido pelo agendador externo). Vazio = disparo manual."
+        required: false
+        default: ""
+      motivo:
+        description: "Motivo do agendador externo: dados_desatualizados | publicacao_incompleta."
+        required: false
+        default: ""
 
 permissions: {}
 
@@ -25,10 +35,12 @@ concurrency:
 jobs:
   gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions: {}
+    timeout-minutes: 4
+    permissions:
+      contents: read
     outputs:
       enabled: ${{ steps.g.outputs.enabled }}
+      fresh: ${{ steps.f.outputs.fresh }}
     steps:
       - id: g
         env:
@@ -40,17 +52,48 @@ jobs:
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             echo "Pipeline inativo (PIPELINE_ENABLED != true): nada coletado, nada publicado." >> "$GITHUB_STEP_SUMMARY"
           fi
+      # RC2 (4.2): verificação ANTECIPADA de frescor — só otimização. Encerra em segundos o disparo
+      # desnecessário. A decisão definitiva continua no build (sob a mesma concorrência). Sem estado → segue.
+      - if: steps.g.outputs.enabled == 'true' && inputs.rollback_generation == ''
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - if: steps.g.outputs.enabled == 'true' && inputs.rollback_generation == ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: state
+          key: pipeline-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: pipeline-state-
+      - id: f
+        if: steps.g.outputs.enabled == 'true' && inputs.rollback_generation == ''
+        env:
+          RUN_EVENT: ${{ github.event_name }}
+          RUN_ORIGIN: ${{ inputs.origem }}
+          RUN_MOTIVO: ${{ inputs.motivo }}
+        run: |
+          set +e
+          python3 -m pipeline.run --state state --out /tmp/nao-usado --dedup-auto --check-fresh-only
+          rc=$?
+          set -e
+          if [ "$rc" = "10" ]; then
+            echo "fresh=true" >> "$GITHUB_OUTPUT"
+            echo "Disparo dispensado no gate: publicação verificada recente." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "fresh=false" >> "$GITHUB_OUTPUT"    # qualquer erro na verificação antecipada → segue para o build
+          fi
 
   build:
     needs: gate
-    if: needs.gate.outputs.enabled == 'true'
+    if: needs.gate.outputs.enabled == 'true' && needs.gate.outputs.fresh != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
+      actions: read          # RC2: consultar se o CI aprovou este commit (somente leitura)
     outputs:
       generation: ${{ steps.run.outputs.generation }}
       skipped: ${{ steps.run.outputs.skipped }}
+      fresh_collection: ${{ steps.run.outputs.fresh_collection }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -60,8 +103,30 @@ jobs:
           python-version: "3.12"
       - name: Dependência só de testes (PyYAML fixado, hashes verificados; produção usa só a biblioteca padrão)
         run: python -m pip install --disable-pip-version-check --no-input --no-deps --only-binary ':all:' --require-hashes -r requirements-test.txt
-      - name: Testes (sem rede)
-        run: python -m unittest discover -s tests
+      # RC2 (4.1): a suíte completa roda no CI (ci.yml). Aqui: só revisão APROVADA pelo CI + smoke tests.
+      # Sem confirmação possível (API indisponível) → roda a suíte completa; CI ausente ou falho → bloqueia.
+      - name: Versão autorizada e testes essenciais
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INTELSECOPS_SIMULACAO: "1"
+        run: |
+          set +e
+          python ops/versao_aprovada.py; rc=$?
+          set -e
+          token="testes-$(date +%s%N)"
+          if [ "$rc" = "0" ]; then
+            echo "::stop-commands::${token}"; set +e
+            python -m unittest $(grep -v '^#' tests/SMOKE.txt | tr '\n' ' '); t=$?
+            set -e; echo "::${token}::"; exit $t
+          elif [ "$rc" = "4" ]; then
+            echo "CI não confirmável (API): suíte completa nesta execução." >> "$GITHUB_STEP_SUMMARY"
+            echo "::stop-commands::${token}"; set +e
+            python -m unittest discover -s tests; t=$?
+            set -e; echo "::${token}::"; exit $t
+          else
+            echo "## Revisão não aprovada pelo CI: coleta bloqueada" >> "$GITHUB_STEP_SUMMARY"
+            exit 3
+          fi
       - name: Restaurar estado operacional (cache, não baixável publicamente)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -77,12 +142,16 @@ jobs:
           RUN_SCHEDULE: ${{ github.event.schedule }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           ROLLBACK: ${{ inputs.rollback_generation }}
+          RUN_ORIGIN: ${{ inputs.origem }}
+          RUN_MOTIVO: ${{ inputs.motivo }}
           PUBLIC_URL: ${{ vars.PUBLIC_URL }}       # cache perdido: recupera o último pacote publicado verificável
         run: |
           set -o pipefail
           mkdir -p build
-          SKIP=""
-          if [ "$RUN_SCHEDULE" = "22,52 * * * *" ]; then SKIP="--skip-if-fresh-min 20"; fi
+          # Deduplicação DEFINITIVA (sob concorrência): pipeline.run --dedup-auto decide por evento/origem/motivo.
+          # Agendamento nativo e agendador externo: 20 min. publicacao_incompleta: só com evidência verificável.
+          # Disparo manual: nunca bloqueado.
+          SKIP="--dedup-auto"
           if [ -n "$ROLLBACK" ]; then
             python -m pipeline.run --state state --out build/site --rollback "$ROLLBACK" --marker ZZMARKER | tee build/result.json
           else
@@ -94,6 +163,8 @@ jobs:
             [ "$rc" = "0" ] || exit "$rc"
           fi
           echo "generation=$(python -c 'import json;print(json.load(open("build/result.json"))["generation_id"])')" >> "$GITHUB_OUTPUT"
+          # RC2 (4.1/4.2): coleta NOVA e válida nesta execução? (rollback e geração só com dados reaproveitados = false)
+          echo "fresh_collection=$(python -c 'import json;print(str(json.load(open("build/result.json")).get("coleta_valida_nova", False)).lower())')" >> "$GITHUB_OUTPUT"
       - name: Verificação integral do pacote (falha bloqueia a publicação)
         if: steps.run.outputs.skipped != 'true'
         run: |
@@ -162,6 +233,26 @@ jobs:
         run: |
           python ops/verify_deploy.py --url "${{ needs.deploy.outputs.url }}" \
             --expected-generation "${{ needs.build.outputs.generation }}" --package site --state state
+      # RC2 (item 6): confirmação ao monitor externo SÓ após a verificação pós-deploy aprovada da geração NOVA.
+      # Execução dispensada, falha, recuperação (republica dado antigo) e rollback NUNCA contam como sucesso.
+      # Sem o Secret configurado, nada é enviado (sem conta criada nesta etapa).
+      - name: Monitor externo — publicação verificada
+        # Só coleta NOVA e válida, publicada e verificada. Nunca: rollback manual, recuperação automática
+        # (jobs recover-*, que não pingam), geração montada só com dados reaproveitados, execução dispensada.
+        if: success() && inputs.rollback_generation == '' && needs.build.outputs.fresh_collection == 'true'
+        env:
+          HC_URL: ${{ secrets.MONITOR_PING_URL }}
+          GEN: ${{ needs.build.outputs.generation }}
+        run: |
+          [ -n "$HC_URL" ] || { echo "monitor externo não configurado"; exit 0; }
+          curl -fsS -m 10 --retry 3 -o /dev/null --data-raw "geracao=$GEN" "$HC_URL" || echo "ping não entregue (não bloqueia)"
+      - name: Monitor externo — falha da verificação
+        if: failure()
+        env:
+          HC_URL: ${{ secrets.MONITOR_PING_URL }}
+        run: |
+          [ -n "$HC_URL" ] || exit 0
+          curl -fsS -m 10 --retry 3 -o /dev/null --data-raw "verificacao pos-deploy falhou" "$HC_URL/fail" || true
       - name: Registrar publicação verificada (ou a falha, auditada; published.json só muda se verificar)
         if: always() && hashFiles('state/current.json') != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -22,6 +22,9 @@ import time
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gha import annotate  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -83,9 +86,9 @@ def main():
     record(res, a.expected_generation, a.url, a.state, a.recovery)
     print(json.dumps(res, ensure_ascii=False))
     if not res["ok"] and a.recovery:
-        print(f"::error title=ALERTA CRÍTICO::a recuperação também falhou ({res.get('reason')}). "
-              "O site pode estar servindo uma geração não verificada. Intervenção humana necessária; "
-              "nenhuma nova recuperação automática será disparada por esta execução.")
+        annotate("error", "ALERTA CRÍTICO", f"a recuperação também falhou ({res.get('reason')}). "
+                 "O site pode estar servindo uma geração não verificada. Intervenção humana necessária; "
+                 "nenhuma nova recuperação automática será disparada por esta execução.")
     sys.exit(res["code"])
 
 

@@ -1,3 +1,5 @@
+import os as _os
+_os.environ["INTELSECOPS_SIMULACAO"] = "1"   # alertas sintéticos nunca viram comando de workflow
 """Respostas sintéticas para testar o pipeline sem rede (nada aqui é dado real)."""
 import io
 import json

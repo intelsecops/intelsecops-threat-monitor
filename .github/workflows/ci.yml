@@ -1,8 +1,7 @@
 name: CI (testes)
 
 on:
-  push:
-    branches-ignore: [main]   # na main, os testes já rodam dentro do workflow de coleta
+  push:                       # RC2: TODA revisão (inclusive main) passa pelo CI; a coleta só roda revisão aprovada
   pull_request:
 
 permissions:
@@ -11,7 +10,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -21,8 +20,15 @@ jobs:
           python-version: "3.12"
       - name: Dependência só de testes (PyYAML fixado, hashes verificados; produção usa só a biblioteca padrão)
         run: python -m pip install --disable-pip-version-check --no-input --no-deps --only-binary ':all:' --require-hashes -r requirements-test.txt
-      - name: Testes unitários e de ponta a ponta (sem rede)
-        run: python -m unittest discover -s tests -v
+      - name: Testes unitários, regressões, contrato e ponta a ponta (sem rede)
+        env:
+          INTELSECOPS_SIMULACAO: "1"
+        run: |
+          token="ci-$(date +%s%N)"; echo "::stop-commands::${token}"; set +e
+          python -m unittest discover -s tests -v; t=$?
+          set -e; echo "::${token}::"; exit $t
+      - name: Workflows válidos (YAML)
+        run: python -c "import glob,yaml;[yaml.safe_load(open(f)) for f in glob.glob('.github/workflows/*.yml')];print('ok')"
       - name: Pacote publicável (docs/) dentro da política
         run: python ops/verify_public.py --package docs --template --marker ZZMARKER
       - name: Actions fixadas por SHA completo (SEC-004)

@@ -1,12 +1,16 @@
 """E3C — alerta final da recuperação em todas as etapas (achado do Ghost) e códigos distintos de recusa."""
+import contextlib
+import io
 import json
 import os
+import subprocess
 import shutil
 import sys
 import tempfile
 import unittest
 from datetime import timedelta
 
+os.environ["INTELSECOPS_SIMULACAO"] = "1"   # este módulo simula falhas: saída validada aqui, nunca anotada no Actions
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 sys.path.insert(0, os.path.join(ROOT, "ops"))
@@ -51,11 +55,41 @@ class Decide(unittest.TestCase):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         summ = os.path.join(d, "s.md")
-        rc = RA.main(["--verify", "failure", "--recover-build", "failure", "--build-code", "7", "--summary", summ])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = RA.main(["--verify", "failure", "--recover-build", "failure", "--build-code", "7", "--summary", summ])
         self.assertEqual(rc, 1)
+        self.assertEqual(buf.getvalue().strip(), "[simulação] ALERTA CRÍTICO: recuperação interrompida: "
+                         "bloqueio por excesso de recuperações na janela (proteção contra ciclos)")
         self.assertIn("ALERTA CRÍTICO", open(summ, encoding="utf-8").read())
-        self.assertEqual(RA.main(["--verify", "failure", "--recover-build", "success", "--recover-deploy", "success",
-                                  "--verify-recovery", "success"]), 0)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(RA.main(["--verify", "failure", "--recover-build", "success", "--recover-deploy", "success",
+                                      "--verify-recovery", "success"]), 0)
+        self.assertTrue(buf.getvalue().startswith("[simulação] Recuperação:"))
+
+
+class SemFalsoAlerta(unittest.TestCase):
+    """Achado do Phantom: a saída dos testes não pode conter comandos de workflow (::error/::warning/::notice)."""
+
+    def test_alerta_real_continua_emitido(self):
+        env = {k: v for k, v in os.environ.items() if k != "INTELSECOPS_SIMULACAO"}
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "ops", "recovery_alert.py"), "--verify", "failure",
+                            "--recover-build", "failure", "--build-code", "7"], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 1)
+        self.assertTrue(r.stdout.startswith("::error title=ALERTA CRÍTICO::"), r.stdout)   # não suprimido
+
+    def test_saida_dos_testes_sem_comandos_de_workflow(self):
+        if os.environ.get("_S043_FILHO"):
+            self.skipTest("execução filha")
+        env = dict(os.environ, _S043_FILHO="1")
+        env.pop("INTELSECOPS_SIMULACAO", None)          # o próprio módulo de teste precisa se proteger sozinho
+        r = subprocess.run([sys.executable, "-m", "unittest", "-q", "tests.test_e3c_recovery_alert", "tests.test_verify_deploy"],
+                           capture_output=True, text=True, cwd=ROOT, env=env)
+        saida = r.stdout + r.stderr
+        self.assertEqual(r.returncode, 0, saida[-1500:])
+        linhas = [ln for ln in saida.splitlines() if ln.lstrip().startswith(("::error", "::warning", "::notice"))]
+        self.assertEqual(linhas, [], "comando de workflow emitido por teste: " + " | ".join(linhas[:3]))
 
 
 class Codes(unittest.TestCase):
