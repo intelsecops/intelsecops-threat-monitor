@@ -31,7 +31,7 @@ jobs:
         run: python -c "import glob,yaml;[yaml.safe_load(open(f)) for f in glob.glob('.github/workflows/*.yml')];print('ok')"
       - name: Pacote publicável (docs/) dentro da política
         run: python ops/verify_public.py --package docs --template --marker ZZMARKER
-      - name: Actions fixadas por SHA completo (SEC-004)
+      - name: Actions fixadas por SHA completo
         run: |
           bad=$(grep -hE '^\s*-?\s*uses:' .github/workflows/*.yml | grep -vE 'uses:\s*[^@]+@[0-9a-f]{40}(\s|$)' || true)
           if [ -n "$bad" ]; then echo "Actions sem SHA completo:"; echo "$bad"; exit 1; fi

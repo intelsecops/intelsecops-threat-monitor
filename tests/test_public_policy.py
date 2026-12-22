@@ -1,4 +1,4 @@
-"""Testes unitários da política pública (PRIV-001, PRIV-002, SEC-001 no servidor).
+"""Testes unitários da política pública.
 
 Usam só dados sintéticos. Marcadores ZZMARKER-* nunca podem aparecer na saída pública.
 Rodar: python3 -m unittest discover -s tests -v
@@ -12,12 +12,14 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "collector"))
 import public_policy as pp  # noqa: E402
 
-CFG = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                  "collector", "config.json"), encoding="utf-8"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests"))
+from pipeline_fakes import cfg_base  # noqa: E402
+CFG = cfg_base()
 
 
 def cfg_with(**modes):
     c = json.loads(json.dumps(CFG))
+    c["publication"]["aggregate_source"] = "Fonte agregada (teste)"
     for name, mode in modes.items():
         c["publication"]["sources"].setdefault(name, {})["mode"] = mode
     return c
@@ -98,15 +100,15 @@ class BuildPublic(unittest.TestCase):
         return {
             "generated_at": "2026-12-20T00:00:00Z",
             "sources": {"CISA KEV": {"status": "LIVE", "count": 1, "url": "https://www.cisa.gov/x"},
-                        "abuse.ch URLhaus": {"status": "LIVE", "count": 1, "url": "javascript:alert(1)"},
-                        "BleepingComputer": {"status": "LIVE", "count": 1, "url": "https://example.org/feed"},
-                        "Ransomware.live": {"status": "LIVE", "count": 9, "url": "https://example.org"}},
+                        "Fonte IOC (teste)": {"status": "LIVE", "count": 1, "url": "javascript:alert(1)"},
+                        "Feed de notícias (teste)": {"status": "LIVE", "count": 1, "url": "https://example.org/feed"},
+                        "Fonte agregada (teste)": {"status": "LIVE", "count": 9, "url": "https://example.org"}},
             "vulns": [{"cve": "CVE-2026-0001", "src": "javascript:alert('ZZMARKER-JS')", "_src": "CISA KEV",
                        "victim": "ZZMARKER-VICTIM-x", "summary": "ZZMARKER-SUMMARY"}],
-            "iocs": [{"v": "1.2.3.4", "t": "ip", "ref": "https://urlhaus.abuse.ch/x", "_src": "abuse.ch URLhaus"}],
+            "iocs": [{"v": "1.2.3.4", "t": "ip", "ref": "https://ioc.example.org/x", "_src": "Fonte IOC (teste)"}],
             "news": [{"title": "t", "link": "https://example.org/n", "summary": "ZZMARKER-SUMMARY",
-                      "_src": "BleepingComputer", "date": "2026-12-19T00:00:00Z"},
-                     {"title": "t2", "link": "javascript:alert('ZZMARKER-JS')", "_src": "BleepingComputer"}],
+                      "_src": "Feed de notícias (teste)", "date": "2026-12-19T00:00:00Z"},
+                     {"title": "t2", "link": "javascript:alert('ZZMARKER-JS')", "_src": "Feed de notícias (teste)"}],
             "ransomware": [{"victim": "ZZMARKER-VICTIM-legacy"}],
             "ransomware_agg": {"views": {"group": [{"week": "2026-W51", "rows": [{"key": "g1", "n": 4}]}]},
                                "totals": [{"week": "2026-W51", "n": 4}]},
@@ -121,8 +123,8 @@ class BuildPublic(unittest.TestCase):
         self.assertEqual(out["news"], [])
         self.assertIsNone(out["ransomware_agg"])
         self.assertNotIn("ransomware", out)
-        self.assertEqual(out["sources"]["abuse.ch URLhaus"]["status"], "SUSPENDED")
-        self.assertEqual(out["sources"]["Ransomware.live"]["count"], 0)
+        self.assertEqual(out["sources"]["Fonte IOC (teste)"]["status"], "SUSPENDED")
+        self.assertEqual(out["sources"]["Fonte agregada (teste)"]["count"], 0)
         # a URL javascript: da coleta é descartada; as referências são montadas pela política
         self.assertEqual(out["vulns"], [{"cve": "CVE-2026-0001", "_src": "CISA KEV", "prio": "P4",
                                          "prio_reason": "Informativo", "prio_limited_by": ["CVSS (indisponível)"],
@@ -130,7 +132,7 @@ class BuildPublic(unittest.TestCase):
                                          "ref_cve": "https://www.cve.org/CVERecord?id=CVE-2026-0001"}])
 
     def test_links_only_and_aggregate(self):
-        c = cfg_with(**{"BleepingComputer": "links_only", "Ransomware.live": "aggregate", "abuse.ch URLhaus": "full"})
+        c = cfg_with(**{"Feed de notícias (teste)": "links_only", "Fonte agregada (teste)": "aggregate", "Fonte IOC (teste)": "full"})
         out = pp.build_public(self.raw(), c)
         txt = json.dumps(out, ensure_ascii=False)
         self.assertNotIn("ZZMARKER", txt)
@@ -144,7 +146,7 @@ class BuildPublic(unittest.TestCase):
         prev = {"ransomware_agg": {"views": {"group": [
             {"week": "2026-W51", "rows": [{"key": "ZZMARKER-VICTIM-small", "n": 1}, {"key": "g", "n": 5}]}]},
             "totals": [{"week": "2026-W51", "n": 6}]}}
-        out = pp.sanitize_prev(prev, cfg_with(**{"Ransomware.live": "aggregate"}))
+        out = pp.sanitize_prev(prev, cfg_with(**{"Fonte agregada (teste)": "aggregate"}))
         self.assertNotIn("ZZMARKER", json.dumps(out))
         self.assertEqual(out["ransomware_agg"]["views"]["group"], [])
 
@@ -183,7 +185,7 @@ class CisaLinksOnly(unittest.TestCase):
                "news": [{"title": "Aviso", "link": "https://www.cisa.gov/news-events/x", "date": "2026-12-18T12:00:00Z",
                          "feed": "CISA Advisories", "summary": "ZZMARKER-SUMMARY", "_src": "CISA Advisories",
                          "kind": "news", "br": False, "cats": []},
-                        {"title": "Outra", "link": "https://example.org", "_src": "BleepingComputer"}]}
+                        {"title": "Outra", "link": "https://example.org", "_src": "Feed de notícias (teste)"}]}
         out = pp.build_public(raw, CFG)
         self.assertEqual(out["sources"]["CISA Advisories"]["mode"], "links_only")
         self.assertEqual([n["title"] for n in out["news"]], ["Aviso"])

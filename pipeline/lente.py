@@ -29,7 +29,12 @@ TELECOM_RX = {k: [re.compile(p, re.I) for p in v] for k, v in TELECOM.items()}
 # fornecedores/produtos com base instalada relevante no Brasil (lista curada, versionada)
 BR_BASE = re.compile(r"\b(intelbras|positivo|multilaser|totvs|senior sistemas|linx|stone|cielo|pagseguro|"
                      r"gov\.br|serpro|dataprev|e-?sus|pje|sei\b|siafi|nfe|nfs-?e|pix)\b", re.I)
-FONTES_NACIONAIS = {"CTIR Gov", "CISC Gov.br", "CERT.br", "Anatel", "CAIS/RNP", "GSI"}
+FONTES_NACIONAIS = {"CISC Gov.br", "Anatel", "CAIS/RNP", "GSI"}
+try:                                   # órgãos nacionais preparados no ambiente privado
+    from pipeline import restritas as _R
+    FONTES_NACIONAIS |= set(getattr(_R, "FONTES_NACIONAIS", ()))
+except ImportError:
+    pass
 SETOR_REGULADO = re.compile(r"\b(bank|banking|financial|payment|energy|electric|scada|ics|telecom|health|hospital|government)\b", re.I)
 EXCLUSAO = re.compile(r"\b(brasil(?:ia)? font|telecom italia sparkle test)\b", re.I)   # termos ambíguos conhecidos
 

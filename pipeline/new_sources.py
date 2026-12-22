@@ -1,8 +1,6 @@
-"""Sprint 04.2 — coletores das fontes AUTORIZADAS PARA DESENVOLVIMENTO (decisão interna, 22/12/2026).
+"""Coletores das fontes abertas: CVE Program, GitHub Advisory Database, CERT-EU.
 
-CVE Program, GitHub Advisory Database e CERT-EU (licenças abertas confirmadas); CTIR Gov preparado, mas só
-títulos e links (CC BY-ND 3.0) e DESLIGADO até a confirmação documental da licença dos avisos consumidos.
-Ativação em produção: pendente de autorização.
+CVE Program, GitHub Advisory Database e CERT-EU (licenças abertas confirmadas).
 
 Cada item normalizado carrega:
   - `source`, `id`, `url` (referência original), `title`, `published`/`updated`
@@ -26,19 +24,21 @@ LICENSES = {
     "CERT-EU": {"name": "CC-BY-4.0", "spdx": "CC-BY-4.0", "url": "https://cert.europa.eu/legal-notice",
                 "attribution": "© CERT-EU — reutilização autorizada sob CC BY 4.0 (Decisão 2011/833/UE). "
                                "Logotipos e marcas excluídos."},
-    "CTIR Gov": {"name": "CC-BY-ND-3.0", "spdx": "CC-BY-ND-3.0",
-                 "url": "https://creativecommons.org/licenses/by-nd/3.0/deed.pt_BR",
-                 "attribution": "CTIR Gov / GSI-PR — conteúdo sob CC BY-ND 3.0; reprodução literal, sem obra derivada."},
 }
-# o que cada licença permite publicar (CTIR: só título e link, literais)
+# o que cada licença permite publicar
 CAMPOS_PERMITIDOS = {
     "CVE Program": {"title", "summary", "published", "updated", "cvss", "severity", "url", "cves", "vendor", "product",
                     "affected", "cvss_all", "cwe", "ssvc"},
     "GitHub Advisory Database": {"title", "summary", "published", "updated", "cvss", "severity", "url", "cves", "ecosystems", "packages", "affected"},
     "CERT-EU": {"title", "summary", "published", "url", "cves"},
-    "CTIR Gov": {"title", "published", "url"},
 }
-HABILITADAS_DESENVOLVIMENTO = ("CVE Program", "GitHub Advisory Database", "CERT-EU")   # CTIR Gov: aguardando confirmação
+try:                                   # fontes preparadas no ambiente privado (fora desta distribuição)
+    from pipeline import restritas as _R
+    LICENSES.update(getattr(_R, "LICENCAS", {}))
+    CAMPOS_PERMITIDOS.update(getattr(_R, "CAMPOS_PERMITIDOS", {}))
+except ImportError:
+    _R = None
+HABILITADAS_DESENVOLVIMENTO = ("CVE Program", "GitHub Advisory Database", "CERT-EU")
 
 CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b")
 SEVERIDADE = lambda s: (None if s is None else "CRITICAL" if s >= 9 else "HIGH" if s >= 7 else "MEDIUM" if s >= 4
@@ -179,7 +179,7 @@ def fetch_ghsa(http_json, limite=30):
     return {"items": [normalize_ghsa(a) for a in http_json(GHSA_API.format(n=limite)) if a.get("ghsa_id")]}
 
 
-# ───────────────────────────── RSS (CERT-EU; CTIR Gov preparado) ─────────────────────────────
+# ───────────────────────────── RSS (CERT-EU) ─────────────────────────────
 CERT_EU_RSS = "https://cert.europa.eu/publications/security-advisories-rss"
 
 
@@ -207,12 +207,6 @@ def normalize_cert_eu(e):
 
 def fetch_cert_eu(http_text):
     return {"items": [normalize_cert_eu(e) for e in parse_rss(http_text(CERT_EU_RSS)) if e.get("link")]}
-
-
-def normalize_ctir(e):
-    """CC BY-ND 3.0: título e link LITERAIS (sem resumo, sem tradução, sem edição)."""
-    return _item("CTIR Gov", id=e.get("link"), url=e.get("link"), title=(e.get("title") or "").strip(),
-                 published=_iso(_parse_rfc822(e.get("pubDate")) or _parse_iso(e.get("date"))))
 
 
 # ───────────────────────────── correlação e deduplicação ─────────────────────────────

@@ -26,7 +26,8 @@ from pipeline.fetch import Fetcher, FetchError, redact  # noqa: E402
 from pipeline.history import History  # noqa: E402
 from pipeline.state import LockBusy, StateStore  # noqa: E402
 
-CFG = R.load_cfg()
+from pipeline_fakes import cfg_base  # noqa: E402
+CFG = cfg_base()
 DOCS = os.path.join(ROOT, "docs")
 
 
@@ -70,7 +71,7 @@ class Success(Base):
         self.assertEqual(st["generation_id"], m["generation_id"])
         self.assertEqual(data["run"]["generation_id"], m["generation_id"])
         self.assertEqual(st["counts_by_state"], {"LIVE": 4, "SUSPENDED": 17})
-        # COV-001: suspensas não rebaixam a cobertura operacional; aparecem na abrangência
+        # suspensas não rebaixam a cobertura operacional; aparecem na abrangência
         self.assertEqual(st["coverage"]["state"], "completa")
         self.assertEqual(st["coverage"]["operational"]["state"], "completa")
         self.assertEqual(st["coverage"]["scope"]["state"], "limitada")

@@ -1,4 +1,4 @@
-"""DATA-003 / OPS-005 — contrato por fonte.
+"""Contrato por fonte.
 
 Cada fonte declara: categoria, tipo de integração, frequência, idade máxima antes de STALE,
 expiração (depois disso o último estado válido deixa de ser utilizável), timeout, tentativas,
@@ -11,9 +11,8 @@ Frequências aprovadas na revisão na E3C (configuração inicial; desatualizaç
 - NIST NVD: 5 req/30 s sem chave; consulta a cada 60 min, com paginação e pausa (sujeito às orientações da API).
 - FIRST EPSS: escores diários; consulta a cada 24 h (ou quando surgirem CVEs novas).
 - CISA Advisories (RSS): 30 min.
-- IOCs (abuse.ch, OTX): 30 min quando autorizados (hoje suspensos).
-- Ransomware.live: cache de 30 min na fonte; nunca menos que 30 min (hoje suspenso).
-- RSS de notícias e PSIRT: 60 min quando autorizados (hoje suspensos).
+- CVE Program, GitHub Advisory Database, CERT-EU: 30 a 60 min; MITRE ATT&CK: diário.
+Fontes do ambiente privado (quando existirem) declaram seus contratos em módulo próprio, fora desta distribuição.
 """
 from dataclasses import dataclass, field
 
@@ -36,10 +35,10 @@ class Contract:
     extra: dict = field(default_factory=dict)
 
 
-RSS_NEWS = ("BleepingComputer", "The Hacker News", "SecurityWeek", "Cisco Talos", "Palo Alto Unit 42",
-            "Microsoft Security Blog", "Kaspersky Securelist", "Trend Micro Newsroom (Cyberthreat)",
-            "Google Threat Intelligence")
-RSS_NATIONAL = ("CERT.br", "CTIR Gov")
+try:                                   # ambiente privado apenas; ausente na distribuição pública
+    from pipeline import restritas as _R
+except ImportError:
+    _R = None
 
 
 def _c(name, category, integration, interval, **kw):
@@ -60,15 +59,6 @@ CONTRACTS = {c.name: c for c in [
        timeout_s=40, required=("epss", "pct"), official_url="https://www.first.org/epss/"),
     _c("CISA Advisories", "Aviso oficial", "RSS", 30, max_age=90, timeout_s=60, required=("title", "link"), window_days=7,
        official_url="https://www.cisa.gov/news-events/cybersecurity-advisories"),
-    _c("abuse.ch ThreatFox", "IOC", "API (Auth-Key)", 30, required=("v", "t")),
-    _c("abuse.ch URLhaus", "IOC", "API (Auth-Key)", 30, required=("v", "t")),
-    _c("abuse.ch MalwareBazaar", "IOC", "API (Auth-Key)", 30, required=("v", "t")),
-    _c("AlienVault OTX", "IOC / pulsos", "API (chave)", 30, required=("title", "link")),
-    _c("Ransomware.live", "Ransomware (alegações)", "API", 30, required=("week", "n"),
-       notes="cache de 30 min na fonte; nunca consultar com intervalo menor"),
-    *[_c(n, "Notícia / blog de fornecedor", "RSS", 60, required=("title", "link"), window_days=7) for n in RSS_NEWS],
-    _c("FortiGuard PSIRT", "PSIRT", "RSS", 60, required=("title", "link"), window_days=7),
-    *[_c(n, "Nacional", "RSS", 60, required=("title", "link"), window_days=7) for n in RSS_NATIONAL],
     # Entrega 3 (Sprint 04.2): registro oficial como ENRIQUECIMENTO das CVEs já coletadas (cache de 24 h por CVE)
     _c("CVE Program", "Vulnerabilidade (registro oficial)", "JSON (cvelistV5)", 30, timeout_s=30, retries=1,
        required=("cve",), official_url="https://www.cve.org/", notes="enriquecimento; desligado sem autorização"),
@@ -79,6 +69,7 @@ CONTRACTS = {c.name: c for c in [
        notes="licença MITRE ATT&CK (uso comercial com aviso); catálogo versionado, consulta diária"),
     _c("CERT-EU", "Aviso oficial", "RSS", 60, max_age=180, timeout_s=30, retries=1, required=("title", "link"), window_days=14,
        official_url="https://cert.europa.eu/publications/security-advisories", notes="CC BY 4.0; título e link"),
+    *[_c(n, cat, integ, iv, **kw) for n, cat, integ, iv, kw in (_R.CONTRATOS if _R else ())],
 ]}
 
 
@@ -92,5 +83,5 @@ def authorization(cfg, name):
     mode = (cfg.get("publication", {}).get("sources", {}).get(name, {}) or {}).get("mode") \
         or cfg.get("publication", {}).get("default_mode", "suspended")
     label = {"full": "autorizada (completa)", "links_only": "autorizada (só título e link)",
-             "aggregate": "autorizada (só agregados)", "suspended": "suspensa por política"}.get(mode, "não autorizada")
+             "aggregate": "autorizada (só agregados)", "suspended": "fora de operação"}.get(mode, "não autorizada")
     return {"mode": mode, "label": label}

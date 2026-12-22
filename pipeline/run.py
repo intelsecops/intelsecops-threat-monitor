@@ -71,7 +71,10 @@ def _collector():
     return P
 
 
-RESTRICTED = ("threatfox", "urlhaus", "bazaar", "otx", "ransomware")
+try:                                   # fontes restritas: módulo só no ambiente privado
+    from pipeline import restritas as _R  # noqa: E402
+except ImportError:
+    _R = None
 
 
 def _restricted():
@@ -153,7 +156,7 @@ def collect(cfg, now, fetcher, prev_public, prev_sources, force=False):
         extra["kev_catalog"] = C.RESULT.get("kev_catalog")
     nvd_stats = {}
 
-    def nvd_recent():          # CTI-010: publicadas e atualizadas recentemente (recortes declarados)
+    def nvd_recent():          # publicadas e atualizadas recentemente (recortes declarados)
         recs_, st = nvdx.nvd_recent(C.nvd_get, now, C.time.sleep, has_key=bool(C.NVD_KEY))
         nvd_stats.update(st)
         return C.tag(recs_, "NIST NVD")
@@ -188,15 +191,15 @@ def collect(cfg, now, fetcher, prev_public, prev_sources, force=False):
         handle("MITRE ATT&CK", attack, "_attack")
         extra["attack"] = (items.get("MITRE ATT&CK") or [None])[0] if recs["MITRE ATT&CK"].get("kind") == "ok" else None
     rfn = lambda n, attr: getattr(RC, attr) if RC is not None and hasattr(RC, attr) else _NotIntegrated(n)  # noqa: E731
-    for name, attr, key in (("abuse.ch ThreatFox", "threatfox", "iocs"), ("abuse.ch URLhaus", "urlhaus", "iocs"),
-                            ("abuse.ch MalwareBazaar", "bazaar", "iocs"), ("AlienVault OTX", "otx", "news"),
-                            ("Ransomware.live", "ransomware", "ransomware_totals")):
-        handle(name, rfn(name, attr), key)
+    for name, attr, key in (_R.HANDLERS if _R else ()):
+        if name in names:
+            handle(name, rfn(name, attr), key)
     for n in names:   # fonte da política sem coletor conhecido: registrada, nunca "saudável" por omissão
         if n not in recs:
             recs[n], _, _ = q.classify(ct.contract(n), ct.authorization(cfg, n)["mode"], now, prev_sources.get(n), None)
             items[n] = []
-    extra["ransomware_agg"] = C.RESULT.get("ransomware_agg") if recs.get("Ransomware.live", {}).get("kind") == "ok" \
+    rw = _R.FONTE_RANSOMWARE if _R else None
+    extra["ransomware_agg"] = C.RESULT.get("ransomware_agg") if rw and recs.get(rw, {}).get("kind") == "ok" \
         else (prev_public or {}).get("ransomware_agg")
     return recs, items, extra
 
@@ -362,7 +365,8 @@ def enrich(cfg, now, fetcher, recs, items, prev_public, prev_sources, force=Fals
     news_all = []
     for f in cfg.get("rss", []):
         news_all += items.get(f["name"]) or []
-    news_all += items.get("AlienVault OTX") or []
+    for n in (_R.NOTICIAS_EXTRA if _R else ()):
+        news_all += items.get(n) or []
     news_all += items.get("CERT-EU") or []
     news, ndups = dd.dedup(news_all, dd.news_key)
     for n in news:
@@ -374,18 +378,14 @@ def enrich(cfg, now, fetcher, recs, items, prev_public, prev_sources, force=Fals
         n["cats"] = [k for k, words in cfg["categories"].items() if C.kw_hit(txt, words)]
         n["lente"] = lente.classificar_aviso(n)
     news.sort(key=lambda x: x.get("date") or "", reverse=True)
-    iocs, idups = dd.dedup(sum((items.get(n) or [] for n in ("abuse.ch ThreatFox", "abuse.ch URLhaus",
-                                                             "abuse.ch MalwareBazaar")), []), dd.ioc_key)
+    iocs, idups = dd.dedup(sum((items.get(n) or [] for n in (_R.FONTES_IOC if _R else ())), []), dd.ioc_key)
     recs["FIRST EPSS"]["count"] = len(ep_map)
     return vulns, news[:400], iocs, {"vulns": dups, "news": ndups, "iocs": idups}
 
 
 def source_urls(cfg):
     C = _collector()
-    u = {"CISA KEV": C.KEV_URL, "NIST NVD": C.NVD_URL, "FIRST EPSS": C.EPSS_URL,
-         "abuse.ch ThreatFox": "https://threatfox.abuse.ch/", "abuse.ch URLhaus": "https://urlhaus.abuse.ch/",
-         "abuse.ch MalwareBazaar": "https://bazaar.abuse.ch/", "AlienVault OTX": "https://otx.alienvault.com/",
-         "Ransomware.live": (cfg.get("ransomware_live_urls") or [""])[0]}
+    u = {"CISA KEV": C.KEV_URL, "NIST NVD": C.NVD_URL, "FIRST EPSS": C.EPSS_URL, **(_R.urls(cfg) if _R else {})}
     u.update({f["name"]: f["url"] for f in cfg.get("rss", [])})
     return u
 
@@ -449,7 +449,7 @@ def generate(cfg, docs, state_dir, out_dir, history_dir, now=None, fetcher=None,
                            "origin": run_origin(), "started_at": started, "generation_id": gen},
                    "config": {"watchlist": list(cfg["watchlist"].keys()), "kev_days": cfg["kev_days"],
                               "nvd_critical_days": cfg["nvd_critical_days"], "news_days": cfg["news_days"],
-                              # CTI-010: recortes declarados das últimas CVEs (não é cobertura global)
+                              # recortes declarados das últimas CVEs (não é cobertura global)
                               "recent": {"pub_days": nvdx.WINDOW_PUB_DAYS, "mod_days": nvdx.WINDOW_MOD_DAYS,
                                          "kev_days": nvdx.WINDOW_KEV_DAYS, "min_cvss": nvdx.RECENT_MIN_SCORE,
                                          "mod_min_cvss": nvdx.MOD_MIN_SCORE,
@@ -496,7 +496,7 @@ def generate(cfg, docs, state_dir, out_dir, history_dir, now=None, fetcher=None,
 
 def rollback(cfg, docs, state_dir, out_dir, generation_id, now=None, markers=()):
     """Reconstrói o pacote a partir de um snapshot VÁLIDO (validado por schema, SHA-256 e política vigente).
-    Nunca usa a versão antiga do RISK-001: ela não existe no armazenamento (que só guarda pacotes sanitizados)."""
+    Nunca usa a versão antiga retirada de produção: ela não existe no armazenamento (que só guarda pacotes sanitizados)."""
     now = now or datetime.now(timezone.utc)
     store = StateStore(state_dir, now, public_check=pp.assert_public_safe)
     def refuse(msg):

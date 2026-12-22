@@ -17,7 +17,7 @@ Pacote (--package): além do data.json, cada arquivo do diretório publicado:
 - só extensões esperadas (.html, .js, .css, .json, .png);
 - nenhum link simbólico e nenhum caminho resolvido fora do diretório;
 - PNG só nos caminhos exatos de ops/brand_assets.json, com SHA-256 aprovado e validação
-  completa (ops/png_check.py, SEC-006);
+  completa (ops/png_check.py);
 - nenhum IPv4 real em texto (permitidos só os blocos de documentação RFC 5737 e loopback);
   no data.json, IPs só podem existir em iocs[].v (exibidos com defang pelo painel); nome e
   descrição de CVE ficam fora porque trazem versões no formato a.b.c.d;
@@ -37,7 +37,7 @@ sys.path.insert(0, os.path.join(ROOT, "collector"))
 import public_policy as pp  # noqa: E402
 
 ALLOWED_EXT = {".html", ".js", ".css", ".json", ".png"}
-# SEC-006 (Sprint 03): imagens só nos caminhos exatos de ops/brand_assets.json, com o SHA-256 aprovado
+# (Sprint 03): imagens só nos caminhos exatos de ops/brand_assets.json, com o SHA-256 aprovado
 # e validação completa por ops/png_check.py (biblioteca padrão, sem dependência opcional).
 import hashlib  # noqa: E402
 sys.path.insert(0, os.path.join(ROOT, "ops"))
@@ -148,7 +148,7 @@ HQ_ID = re.compile(r"^HS-\d{3}-Q\d{2}$")
 
 
 def check_curated(d):
-    """HUNT-003: curadoria de hunting publicada só no formato por consulta, sem dados internos."""
+    """curadoria de hunting publicada só no formato por consulta, sem dados internos."""
     problems = []
     hunts = d.get("hunting") or []
     if hunts and d.get("hunting_schema") != 2:

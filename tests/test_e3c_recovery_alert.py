@@ -1,4 +1,4 @@
-"""E3C — alerta final da recuperação em todas as etapas (achado do Ghost) e códigos distintos de recusa."""
+"""E3C — alerta final da recuperação em todas as etapas (achado da revisão) e códigos distintos de recusa."""
 import contextlib
 import io
 import json
@@ -70,7 +70,7 @@ class Decide(unittest.TestCase):
 
 
 class SemFalsoAlerta(unittest.TestCase):
-    """Achado do Phantom: a saída dos testes não pode conter comandos de workflow (::error/::warning/::notice)."""
+    """Achado da revisão: a saída dos testes não pode conter comandos de workflow (::error/::warning/::notice)."""
 
     def test_alerta_real_continua_emitido(self):
         env = {k: v for k, v in os.environ.items() if k != "INTELSECOPS_SIMULACAO"}

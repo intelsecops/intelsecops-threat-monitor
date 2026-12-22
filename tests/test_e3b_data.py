@@ -1,4 +1,4 @@
-"""E3B — DATA-007..012 e CTI-010 (dados sintéticos no formato CVE 2.0 do NVD; nada aqui é dado real)."""
+"""E3B — e (dados sintéticos no formato CVE 2.0 do NVD; nada aqui é dado real)."""
 import copy
 import json
 import os
@@ -21,7 +21,8 @@ from pipeline.fetch import Fetcher  # noqa: E402
 
 import public_policy as pp  # noqa: E402
 
-CFG = R.load_cfg()
+from pipeline_fakes import cfg_base  # noqa: E402
+CFG = cfg_base()
 DOCS = os.path.join(ROOT, "docs")
 
 

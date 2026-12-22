@@ -1,4 +1,4 @@
-"""E3B — correções do Ghost: (2) disparo redundante decide pela última PUBLICAÇÃO VERIFICADA; (3) verificação
+"""E3B — correções da revisão: (2) disparo redundante decide pela última PUBLICAÇÃO VERIFICADA; (3) verificação
 independente da publicação recuperada, estado atualizado só após sucesso, auditoria, alerta crítico e trava
 contra ciclos de recuperação. Sem rede externa (servidor HTTP local)."""
 import functools

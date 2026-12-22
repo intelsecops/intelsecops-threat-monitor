@@ -1,4 +1,4 @@
-"""SEC-006 — validação completa de PNG para o pacote público, só com a biblioteca padrão.
+"""validação completa de PNG para o pacote público, só com a biblioteca padrão.
 
 Sem dependência externa: não há biblioteca opcional cuja ausência possa transformar uma
 reprovação em aprovação. Tudo o que não for reconhecido é reprovado.

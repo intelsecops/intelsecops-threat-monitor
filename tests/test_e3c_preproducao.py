@@ -1,5 +1,4 @@
-"""E3C — validação pré-produção (item 8 do Ghost): 13 cenários ponta a ponta, todos SIMULADOS (rede falsa,
-servidor HTTP local). O que depende de execução real está em governance/SPRINT-03-entrega-3c.md §6."""
+"""Validação pré-produção: 13 cenários ponta a ponta, todos SIMULADOS (rede falsa, servidor HTTP local)."""
 import functools
 import http.server
 import json
@@ -28,7 +27,8 @@ from pipeline.state import LockBusy, StateStore  # noqa: E402
 
 import public_policy as pp  # noqa: E402
 
-CFG = R.load_cfg()
+from pipeline_fakes import cfg_base  # noqa: E402
+CFG = cfg_base()
 KEV = "https://www.cisa.gov/sites"
 NVD = "https://services.nvd.nist.gov"
 EPSS = "https://api.first.org"

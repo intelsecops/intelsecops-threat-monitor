@@ -7,6 +7,23 @@ import urllib.error
 from datetime import datetime, timedelta, timezone
 
 NOW = datetime(2026, 12, 20, 18, 7, tzinfo=timezone.utc)
+_ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+
+
+def cfg_base(n_desligadas=17):
+    """Configuração de TESTE independente da configuração de produção: as 4 fontes clássicas (KEV, NVD, EPSS,
+    CISA Advisories) + N fontes sintéticas desligadas, regra de prioridade v0, sem ocultação. Os testes de mecanismo
+    usam esta base; a configuração pública real é testada à parte."""
+    c = json.load(open(_os.path.join(_ROOT, "collector", "config.json"), encoding="utf-8"))
+    pub = c["publication"]
+    for k in ("hide_suspended", "watchlist_public", "layout", "prioritization", "data_origin", "aggregate_source"):
+        pub.pop(k, None)
+    pub["sources"] = {"CISA KEV": {"mode": "full"}, "NIST NVD": {"mode": "full"}, "FIRST EPSS": {"mode": "full"},
+                      "CISA Advisories": {"mode": "links_only"},
+                      **{f"Fonte desligada {i:02d}": {"mode": "suspended"} for i in range(1, n_desligadas + 1)}}
+    c["rss"] = [f for f in c.get("rss", []) if f.get("name") == "CISA Advisories"] or \
+        [{"name": "CISA Advisories", "url": "https://www.cisa.gov/cybersecurity-advisories/all.xml"}]
+    return c
 
 
 def kev_doc(now=NOW, n=5, broken=0):

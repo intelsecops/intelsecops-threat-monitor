@@ -1,9 +1,8 @@
 """Coletores das fontes PÚBLICAS autorizadas (arquitetura H, Sprint 03 E3C).
 
 Extraído do coletor legado sem mudança de comportamento: CISA KEV, NIST NVD (consulta), FIRST EPSS e
-feeds RSS/Atom (CISA Advisories e, se autorizados, outros em modo links_only). Os coletores de fontes
-restritas ou dependentes de cadastro (abuse.ch, OTX, Ransomware.live) ficam no ambiente privado
-(`collector/collector.py`) e NÃO fazem parte da distribuição pública.
+feeds RSS/Atom (CISA Advisories e, se autorizados, outros em modo links_only). Fontes restritas ou dependentes
+de cadastro não fazem parte da distribuição pública.
 
 O pipeline injeta `http`, `time`, `NOW`, `PREV`, `RESULT` e `CFG` antes de cada execução.
 """

@@ -11,16 +11,16 @@ const ageDays=s=>{if(!s)return Infinity;return (Date.now()-parseD(s))/864e5};
 const ageTxt=s=>{if(!s)return '—';const m=(Date.now()-parseD(s))/6e4;if(m<1)return 'agora';if(m<60)return 'há '+Math.round(m)+' min';if(m<48*60)return 'há '+(m/60).toFixed(m<600?1:0).replace('.',',')+' h';return 'há '+Math.round(m/1440)+' dias'};
 const dayBRT=d=>d.toLocaleDateString('sv-SE',TZ);
 const pr=p=>`<span class="tag p${esc(p)}">${esc(p)}</span>`;
-const pb=p=>`<span class="pb ${esc(p)}">${esc(p)}</span>`;
+const pb=p=>`<span class="pb ${esc(p)}"${PV()==='v1'&&PDESC[p]?` title="${PDESC[p]}"`:''}>${esc(p)}</span>`;
 const stTag=s=>`<span class="tag ${esc(s)}">${esc(s)}</span>`;
 const toast=m=>{const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',4200)};
 const copy=async(s,m)=>{try{await navigator.clipboard.writeText(s);toast(m||'Copiado')}catch(e){openD('Copiar manualmente','',`<pre class="pre-wrap">${esc(s)}</pre>`)}};
 
-// SEC-001: só http/https viram link; qualquer outro esquema vira texto
+// só http/https viram link; qualquer outro esquema vira texto
 const safeUrl=u=>{if(typeof u!=='string'||!u.trim())return null;try{const x=new URL(u.trim());return (x.protocol==='https:'||x.protocol==='http:')&&x.hostname?x.href:null}catch(e){return null}};
 const aExt=(u,label,extra)=>{const s=safeUrl(u);return s?`<a href="${esc(s)}" target="_blank" rel="noopener noreferrer"${extra||''}>${esc(label??s)}</a>`:(u?`<span class="note">${esc(label??u)} (link bloqueado)</span>`:'—')};
 
-// SEC-002: neutraliza fórmulas no CSV (=, +, -, @, tab, CR no início da célula)
+// neutraliza fórmulas no CSV (=, +, -, @, tab, CR no início da célula)
 const csvCell=c=>{let s=String(c??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
 const csvStr=rows=>rows.map(r=>r.map(csvCell).join(',')).join('\r\n');
 const download=(name,txt)=>{try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+txt],{type:'text/csv'}));a.download=name;document.body.appendChild(a);a.click();a.remove();toast('CSV gerado')}catch(e){copy(txt,'CSV copiado')}};
@@ -38,13 +38,15 @@ const PR={P1:1,P2:2,P3:3,P4:4};
 const staleLim=s=>s&&s.interval_min?Math.max(STALE_MIN,s.interval_min*2+15):STALE_MIN;
 const effSt=s=>{if(!s)return 'UNAVAILABLE';if(['LIVE','EMPTY','DEGRADED'].includes(s.status)&&s.fetched_at&&(Date.now()-new Date(s.fetched_at))/6e4>staleLim(s))return 'STALE';return s.status};
 const ST_PT={LIVE:['em dia','st-ok'],STALE:['atrasada','st-late'],UNAVAILABLE:['indisponível','st-off'],SUSPENDED:['suspensa','st-susp'],EMPTY:['sem itens','st-ok'],DEGRADED:['qualidade parcial','st-late']};
-const stPill=s=>{const e=effSt(s);const [t,c]=ST_PT[e]||[e,'st-off'];return `<span class="st ${c}">${esc(t)}</span>`};
+const stPill=s=>{const e=effSt(s);const [t,c]=(e==='LIVE'&&s&&s.origin)?['gravada','st-late']:ST_PT[e]||[e,'st-off'];return `<span class="st ${c}">${esc(t)}</span>`};
 const srcLine=(...names)=>names.map(n=>{const s=D.sources[n];return `${esc(n)} ${stTag(effSt(s))}${s&&s.fetched_at?' '+fdt(s.fetched_at):''}`}).join(' · ');
 const modes=()=>(D&&D.public_policy&&D.public_policy.modes)||{};
 const groupSuspended=names=>names.length>0&&names.every(n=>(modes()[n]||'suspended')==='suspended');
-const NEWS_SRCS=()=>Object.keys(D.sources).filter(n=>!['CISA KEV','NIST NVD','FIRST EPSS','abuse.ch ThreatFox','abuse.ch URLhaus','abuse.ch MalwareBazaar','Ransomware.live'].includes(n));
-const IOC_SRCS=['abuse.ch ThreatFox','abuse.ch URLhaus','abuse.ch MalwareBazaar'];
-const suspBox=what=>`<div class="suspended"><b>Publicação suspensa:</b> ${esc(what)}. ${esc((D.public_policy&&D.public_policy.suspended_note)||'Licenciamento em verificação.')}</div>`;
+const NEWS_SRCS=()=>Object.keys(D.sources).filter(n=>/aviso|not[íi]cia|psirt|nacional/i.test(((D.sources[n]||{}).category||'')));
+const IOC_SRCS=()=>Object.keys(D.sources||{}).filter(n=>/^ioc/i.test(((D.sources[n]||{}).category||'')));
+const RW_SRC=()=>Object.keys(D.sources||{}).find(n=>/ransomware/i.test(((D.sources[n]||{}).category||'')));
+const RW_OFF=()=>{const n=RW_SRC();return !n||(modes()[n]||'suspended')==='suspended'};
+const suspBox=what=>`<div class="suspended"><b>Indisponível:</b> ${esc(what)}. Temporariamente fora de operação.</div>`;
 const store={get(k,d){try{const v=sessionStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{sessionStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 
 // watchlist local
@@ -101,7 +103,7 @@ const ICON={
  brief:'M6 3h9l3 3v15H6zM9 9h6M9 13h6M9 17h4',
  vulns:'M12 3 2.5 8 12 13l9.5-5zM2.5 12.5 12 17.5l9.5-5M2.5 16.5 12 21.5l9.5-5',
  shield:'M12 3 4 6v6c0 4.5 3.4 8.4 8 9 4.6-.6 8-4.5 8-9V6zM12 8v5M12 16v.5',
- ransom:'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3',
+ ransom:'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM12 8v5M12 16v.01',
  actors:'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.3a3.5 3.5 0 0 1 0 6.4M18 14a6.5 6.5 0 0 1 3.5 6',
  iocs:'M12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM5 3.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM19 3.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM5 16.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM19 16.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM6.5 6.8l3.7 3.5M17.5 6.8l-3.7 3.5M6.5 17.2l3.7-3.5M17.5 17.2l-3.7-3.5',
  brasil:'M9 3.5l4 1.5 3-.5 1.5 2.5 3 1-.5 3.5-2.5 2-1 3.5-3 2.5-2 1.5-1.5-2 .5-3-2.5-2.5L4 12l-.5-3L6 6.5z',
@@ -123,7 +125,6 @@ const ICON={
  clock:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5V12l3 2',
  search:'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
  collapse:'m11 6-6 6 6 6M19 6l-6 6 6 6',
- lock:'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3',
  doc:'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6',
  filter:'M4 5h16l-6 7.5V19l-4 1.5v-8z',
  more:'M12 5.5v.5M12 12v.5M12 18v.5',
@@ -136,11 +137,15 @@ const ic=(k,sz=20,cls='')=>`<svg class="ico ${cls}" viewBox="0 0 24 24" width="$
 document.querySelectorAll('[data-ic]').forEach(e=>{e.outerHTML=ic(e.dataset.ic,e.dataset.ic==='chevd'?18:20)});
 
 // ---------------- navegação ----------------
-const NAV=[['Panorama',[['overview','Visão geral'],['brief','Briefing diário']]],['Inteligência',[['vulns','Vulnerabilidades'],['ransom','Ransomware'],['actors','Atores de ameaça'],['iocs','IOCs'],['brasil','Brasil']]],['Operação',[['watch','Watchlist'],['hunt','Threat Hunting']]]];
+let L6=/[?&]layout=6\b/.test(location.search);   // ou data.json → presentation.layout='6' (prévia publicada)
+const NAV0=[['Panorama',[['overview','Visão geral'],['brief','Briefing diário']]],['Inteligência',[['vulns','Vulnerabilidades'],['ransom','Ransomware'],['actors','Atores de ameaça'],['iocs','IOCs'],['brasil','Brasil']]],['Operação',[['watch','Watchlist'],['hunt','Threat Hunting']]]];
+// E3 — prévia da reorganização em 6 áreas (mesmos 10 módulos; decisão visual interna)
+const NAV6=[['Visão geral',[['overview','Painel'],['brief','Briefing diário']]],['Vulnerabilidades',[['vulns','CVEs e produtos']]],['Inteligência',[['ransom','Ransomware'],['actors','Atores (ATT&CK)'],['iocs','IOCs']]],['Brasil e Telecom',[['brasil','Lente Brasil & Telecom']]],['Operações',[['watch','Watchlist'],['hunt','Threat Hunting']]],['Fontes',[['sources','Saúde, método e créditos']]]];
+
 const TITLES={overview:'Visão geral',brief:'Briefing diário',vulns:'Vulnerabilidades',ransom:'Ransomware',actors:'Atores de ameaça',iocs:'Indicadores (IOCs)',brasil:'Brasil',watch:'Watchlist',hunt:'Threat Hunting',sources:'Status das fontes'};
 const VIEWS=Object.keys(TITLES);
 const nlink=([k,n],extra='')=>`<a class="nlink ${k==='sources'?'status-link':''}" href="#${k}" data-v="${k}" title="${esc(n)}">${ic(k,22)}<span>${esc(n)}</span>${extra}</a>`;
-$('nav').innerHTML=NAV.map(([g,items])=>`<div class="ngroup" id="ng-${esc(g)}">${esc(g)}</div><div role="group" aria-labelledby="ng-${esc(g)}">${items.map(x=>nlink(x)).join('')}</div>`).join('');
+const renderNav=()=>{TITLES.brasil=L6?'Brasil e Telecom':'Brasil';$('nav').innerHTML=(L6?NAV6:NAV0).map(([g,items])=>`<div class="ngroup" id="ng-${esc(g)}">${esc(g)}</div><div role="group" aria-labelledby="ng-${esc(g)}">${items.map(x=>nlink(x)).join('')}</div>`).join('')};renderNav();
 $('navFoot').innerHTML=`<a class="side-status" href="#sources" data-v="sources" title="Status das fontes">${ic('sources',22,'ss-ico')}<span class="ss-body"><span class="ss-h">Status das fontes</span><span class="ss-list" id="sideStatus"></span></span><i class="sdot" id="sdot" aria-hidden="true"></i></a>`+`<button class="collapse-btn" id="collapse" type="button" aria-label="Recolher menu" aria-expanded="true" aria-controls="side">${ic('collapse',18)}<span>Recolher menu</span></button>`;
 
 const shell=$('shell');
@@ -189,18 +194,26 @@ let panelOrigin=null;
 const showPanel=(title,sub,body,origin)=>{panelOrigin=origin||null;$('pT').textContent=title;$('pT').classList.toggle('t-plain',!/^CVE-/.test(title));$('pS').innerHTML=sub;$('pB').innerHTML=body;$('panel').hidden=false;$('panelScrim').hidden=false;shell.inert=true;applyBars();$('pB').scrollTop=0;$('pX').focus()};
 const dl2=o=>'<dl class="kv2">'+Object.entries(o).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')+'</dl>';
 const psec=(t,b)=>`<section class="psec"><h3>${esc(t)}</h3>${b}</section>`;
-// DATA-007..012: CVSS por versão, produtos/versões/CPE, origem de cada campo e resumo em português
+// CVSS por versão, produtos/versões/CPE, origem de cada campo e resumo em português
 const NVD_ST={'Analyzed':'Analisada pelo NVD','Modified':'Modificada após análise','Awaiting Analysis':'Aguardando análise do NVD','Undergoing Analysis':'Em análise pelo NVD','Received':'Recebida pelo NVD','Deferred':'Análise adiada pelo NVD'};
 const FP_KIND={fornecido:'fornecido',derivado:'derivado',calculado:'calculado',inferido:'inferido'};
 const FP_LBL={vendor:'Fabricante',product:'Produto',versions:'Versões afetadas',cvss:'CVSS',epss:'EPSS',exploitation:'Exploração',watch:'Watchlist',prio:'Prioridade'};
 const fpTxt=x=>{const i=String(x||'').indexOf(':');return i<0?esc(x):`<span class="fpk fp-${esc(x.slice(0,i))}">${esc(FP_KIND[x.slice(0,i)]||x.slice(0,i))}</span> ${esc(x.slice(i+1))}`};
-const cvssVerTxt=v=>v.cvss==null?'':`CVSS v${v.cvss_ver||'?'} ${String(v.cvss).replace('.',',')}${v.cvss_by?' ('+(v.cvss_by==='NVD'?'NVD':'CNA')+')':''}`;
-const affTxt=v=>(v.affected||[]).map(a=>`${a.vendor?a.vendor+' ':''}${a.product}${a.versions&&a.versions.length?' '+a.versions.join('; '):''}`).join(' | ');
+const cvssVerTxt=v=>v.cvss==null?'':`CVSS v${v.cvss_ver||'?'} ${String(v.cvss).replace('.',',')}${v.cvss_by?' ('+(v.cvss_by==='NVD'?'NVD':v.cvss_by==='CNA'?'CNA':v.cvss_by)+')':''}`;
+const affTxt=v=>(v.affected||[]).map(a=>`${a.vendor?a.vendor+' ':''}${a.product}${a.versions&&a.versions.length?' '+a.versions.join('; '):''}${(a.fixed||[]).length?' ['+a.fixed.join('; ')+']':''}${(a.sources||[]).length?' {'+a.sources.join(', ')+'}':''}`).join(' | ');
+// E3: rótulo compacto “Fabricante Produto +N” (todos os produtos ficam no painel e no CSV)
+const vpTxt=v=>v.vendor&&v.product&&v.product.toLowerCase().startsWith(v.vendor.toLowerCase())?v.product:[v.vendor,v.product].filter(Boolean).join(' ');
+const prodLbl=v=>{const b=vpTxt(v);const n=(v.affected_total||(v.affected||[]).length||0)-(b?1:0);return b?(n>0?`${b} +${n}`:b):''};
+const prodMore=v=>{const n=(v.affected_total||(v.affected||[]).length||0)-(v.product?1:0);return n>0?` <span class="more-prod" title="${n} produto(s) afetado(s) adicional(is) — ver detalhes">+${n}</span>`:''};
+const SSVC_PT={active:'ativa',poc:'prova de conceito',none:'sem evidência',yes:'sim',no:'não',total:'total',partial:'parcial'};
+const affRow=a=>`<li><b>${esc([a.vendor,a.product].filter(Boolean).join(' '))}</b>${a.package&&a.package!==a.product?` <span class="muted">(pacote ${esc(a.package)}${a.ecosystem?' · '+esc(a.ecosystem):''})</span>`:''}<br><span class="small">Afetadas: ${esc((a.versions||[]).join('; ')||'versão não especificada pela fonte')}</span>${(a.fixed||[]).length?`<br><span class="small">Correção / não afetadas: ${esc(a.fixed.join('; '))}</span>`:''}<br><span class="muted small">Fonte: ${esc((a.sources||[a.source||'NIST NVD (CPE)']).join(' · '))}${a.confidence?' — '+esc(a.confidence):''}</span>${a.versions_alt?`<details class="def"><summary>Versões segundo outras fontes</summary><ul>${Object.entries(a.versions_alt).map(([k,x])=>`<li>${esc(k)}: ${esc(x.join('; '))}</li>`).join('')}</ul></details>`:''}</li>`;
 const resumoPt=v=>{const p=[];const sev=sevOf(v);
- const alvo=[v.vendor,v.product].filter(Boolean).join(' ')||((v.affected||[])[0]?[(v.affected[0].vendor||''),v.affected[0].product].join(' ').trim():'produto não informado pela fonte');
+ const alvo=prodLbl(v)||((v.affected||[])[0]?[(v.affected[0].vendor||''),v.affected[0].product].join(' ').trim():'produto não informado pela fonte');
  p.push(`${withheld('cvss')||v.cvss==null?'Vulnerabilidade sem pontuação CVSS publicada':'Vulnerabilidade de gravidade '+SEV_PT[sev].toLowerCase()+' ('+cvssVerTxt(v)+')'} em ${alvo}.`);
  const vs=(v.affected||[]).flatMap(a=>a.versions||[]).filter(x=>!/não especificada|sem versão/.test(x));
- if(vs.length)p.push(`Versões afetadas segundo o CPE do NVD: ${vs.slice(0,3).join('; ')}${vs.length>3?' e outras':''}.`);
+ if(vs.length)p.push(`Versões afetadas: ${vs.slice(0,3).join('; ')}${vs.length>3?' e outras':''}.`);
+ const fx=(v.affected||[]).flatMap(a=>a.fixed||[]).filter(x=>/^corrigida/.test(x));if(fx.length)p.push(`Correção publicada: ${fx.slice(0,2).join('; ')}.`);
+ if(v.ssvc&&v.ssvc.exploitation)p.push(`Avaliação SSVC (${v.ssvc.by||'CISA'}): exploração ${SSVC_PT[v.ssvc.exploitation]||v.ssvc.exploitation}, automatizável ${SSVC_PT[v.ssvc.automatable]||v.ssvc.automatable||'N/D'}, impacto técnico ${SSVC_PT[v.ssvc.technical_impact]||v.ssvc.technical_impact||'N/D'}.`);
  p.push(v.kev?`Exploração ativa confirmada pela inclusão no CISA KEV em ${fDate(v.kev)}${v.ransomware==='Known'?', com uso conhecido em ransomware':''}.`:'Sem confirmação de exploração no CISA KEV na última coleta.');
  if(v.epss!=null&&!withheld('epss'))p.push(`EPSS de ${epssPt(v)} (probabilidade de exploração em 30 dias).`);
  if((v.cwe||[]).length)p.push(`Classe de falha: ${v.cwe.join(', ')}.`);
@@ -213,19 +226,23 @@ const openPanel=(v,origin)=>{
  const lim=[];
  if(v.cvss==null&&!withheld('cvss'))lim.push('CVSS ausente nos dados coletados: exibido como “Aguardando avaliação”, nunca como zero.');
  if(v.epss==null&&!withheld('epss'))lim.push('EPSS ausente para este CVE na última coleta.');
- if(!v.vendor)lim.push('Fabricante não informado pela fonte.');
+ if(!v.vendor)lim.push('Fabricante não informado pelas fontes consultadas.');
+ if(v.affected_unidentified)lim.push(`${v.affected_unidentified} entrada(s) do registro oficial sem fabricante, produto ou pacote identificados (“n/a” ou vazio) — contadas, não exibidas.`);
+ if((v.divergencias||[]).length)lim.push('Há divergência de fabricante/produto entre fontes; nenhuma foi descartada (ver “Divergências entre fontes”).');
  (v.prio_limited_by||[]).length&&lim.push('Prioridade calculada sem: '+v.prio_limited_by.join(', ')+'.');
  if(v.nvd_stale)lim.push('O detalhe do NVD deste CVE passou da validade (7 dias) e não pôde ser revalidado nesta coleta (cota ou indisponibilidade). Ele é exibido com a data da consulta original e pode estar desatualizado.');
  lim.push(v.mod?'Datas de publicação e de última modificação disponíveis apenas como dia (sem horário).':'Data de publicação disponível apenas como dia (sem horário); data de última modificação não disponível para este registro.');
- if(v.vendor&&(v.fprov||{}).vendor&&/^derivado/.test(v.fprov.vendor))lim.push('Fabricante e produto derivados do CPE publicado pelo NVD (nomes técnicos do dicionário CPE, sem ajuste).');
+ if(v.vendor&&(v.fprov||{}).vendor&&/^derivado:(CPE|NIST)/.test(v.fprov.vendor))lim.push('Fabricante e produto derivados do CPE publicado pelo NVD (nomes técnicos do dicionário CPE, sem ajuste).');
  lim.push('Descrição no idioma original da fonte (inglês). O resumo em português é gerado automaticamente a partir dos campos estruturados; não é tradução nem análise humana. Nenhuma informação indica que o seu ambiente esteja vulnerável.');
  $('pB').innerHTML=
   psec('Identificação',dl2({'CVE':`<span class="cvel">${esc(v.cve)}</span>`,'Nome':esc(v.name||'—'),'Descrição (original)':esc(v.desc||'—'),'Resumo em português (proposta)':`${esc(resumoPt(v))}<br><span class="muted">Gerado automaticamente dos campos estruturados; não é tradução.</span>`,'Publicação (NVD)':fDay(v.pub),'Última modificação (NVD)':v.mod?fDay(v.mod):'não disponível','Situação no NVD':esc(NVD_ST[v.nvd_status]||v.nvd_status||'—'),'Detalhe do NVD consultado em':v.nvd_at?`${fdt(v.nvd_at)}${v.nvd_stale?' <span class="sev none">vencido: aguardando revalidação</span>':''}`:'—','Origem do dado':esc(v._src||'—')}))+
-  psec('Prioridade e justificativa',`<p>${pb(v.prio)} ${esc(v.prio_reason||'—')}</p><details class="def"><summary>Regra de prioridade v0</summary><p>${esc(DEF_TXT)}</p></details>`)+
-  psec('Fabricante e produto',dl2({'Fabricante':esc(v.vendor||'não informado'),'Produto':esc(v.product||'não informado'),'Watchlist':esc((v.watch||[]).join(', ')||'—')}))+
-  psec('Produtos e versões afetadas (CPE do NVD)',withheld('affected')?'<p class="muted">Valor suspenso (licenciamento).</p>':(v.affected||[]).length?`<ul class="aff">${v.affected.map(a=>`<li><b>${esc([a.vendor,a.product].filter(Boolean).join(' '))}</b>: ${esc((a.versions||[]).join('; ')||'versão não especificada')}</li>`).join('')}</ul>${(v.cpe||[]).length?`<details class="def"><summary>CPE (${v.cpe.length})</summary><ul class="cpe">${v.cpe.map(c=>`<li><code>${esc(c)}</code></li>`).join('')}</ul></details>`:''}`:'<p class="muted">Sem configuração CPE publicada pelo NVD para este CVE na coleta. Não indica ausência de produtos afetados.</p>')+
-  psec('CVSS',withheld('cvss')?'<p class="muted">Valor suspenso (licenciamento).</p>':(v.cvss!=null?dl2({'Pontuação':`${cvssMeter(v)}`,'Gravidade':sevBadge(v),'Versão':esc('v'+(v.cvss_ver||'?')),'Pontuado por':esc(v.cvss_by==='CNA'?'CNA (via NVD)':v.cvss_by==='NVD'?'NVD':'—')}):`<p>${sevBadge(v)}</p><p class="muted">${esc(NO_CVSS_TITLE)}</p>`)+((v.cvss_all||[]).length>1?`<table class="cvss-all"><caption>Todas as pontuações publicadas</caption><thead><tr><th scope="col">Versão</th><th scope="col">Pontuação</th><th scope="col">Gravidade</th><th scope="col">Por</th></tr></thead><tbody>${v.cvss_all.map(m=>`<tr${m.ver===v.cvss_ver&&m.score===v.cvss&&m.by===v.cvss_by?' class="sel"':''}><td>v${esc(m.ver)}</td><td class="num">${esc(String(m.score).replace('.',','))}</td><td>${esc(m.sev||'—')}</td><td>${esc(m.by||'—')}</td></tr>`).join('')}</tbody></table>`:'')+`<p class="muted small">${esc((D.config&&D.config.recent&&D.config.recent.cvss_rule)||'Pontuação exibida = pontuação usada na classificação.')}</p>`)+
-  psec('EPSS',withheld('epss')?'<p class="muted">Valor suspenso (licenciamento).</p>':v.epss!=null?dl2({'Probabilidade (30 dias)':epssMeter(v),'Percentil':esc(v.pct!=null?(v.pct*100).toFixed(1):'N/D'),'Data do modelo':fDay(v.epss_date)}):'<p class="muted">N/D na última coleta.</p>')+
+  psec('Prioridade e justificativa',`<p>${pb(v.prio)}${v.prio_desc?` <b>${esc(v.prio_desc)}</b>`:''}${v.sev?` · gravidade ${esc(v.sev.toLowerCase())}`:''} — ${esc(v.prio_reason||'—')}</p>${(v.prio_unknown||[]).length?`<p class="muted">Sinais ainda indisponíveis: ${esc(v.prio_unknown.join(', '))} (não interpretados como risco baixo).</p>`:''}<details class="def"><summary>Regra de prioridade ${PV()}</summary><p>${esc(DEF_TXT_())}</p></details>`)+
+  psec('Fabricante e produto',dl2({'Fabricante':esc(v.vendor||'não informado'),'Produto':esc(v.product||'não informado'),'Produtos afetados':esc(String(v.affected_total||(v.affected||[]).length||0)),'Origem':esc(((v.fprov||{}).vendor||'—').replace(':',': ')),'Watchlist':esc((v.watch||[]).join(', ')||'—')}))+
+  psec(`Produtos e versões afetadas${(v.affected||[]).some(a=>a.sources)?'':' (CPE do NVD)'}`,(v.affected||[]).length?`<ul class="aff">${v.affected.map(affRow).join('')}</ul>${(v.affected_total||0)>(v.affected||[]).length?`<p class="muted small">Exibindo ${v.affected.length} de ${v.affected_total} produtos; a lista completa está no registro oficial (CVE.org).</p>`:''}${(v.cpe||[]).length?`<details class="def"><summary>CPE (${v.cpe.length})</summary><ul class="cpe">${v.cpe.map(c=>`<li><code>${esc(c)}</code></li>`).join('')}</ul></details>`:''}`:'<p class="muted">Sem configuração CPE publicada pelo NVD para este CVE na coleta. Não indica ausência de produtos afetados.</p>')+
+  psec('CVSS',withheld('cvss')?'<p class="muted">Valor indisponível nesta distribuição.</p>':(v.cvss!=null?dl2({'Pontuação':`${cvssMeter(v)}`,'Gravidade':sevBadge(v),'Versão':esc('v'+(v.cvss_ver||'?')),'Pontuado por':esc(v.cvss_by==='CNA'?'CNA (via NVD)':v.cvss_by==='NVD'?'NVD':v.cvss_by||'—')}):`<p>${sevBadge(v)}</p><p class="muted">${esc(NO_CVSS_TITLE)}</p>`)+((v.cvss_all||[]).length>1?`<table class="cvss-all"><caption>Todas as pontuações publicadas</caption><thead><tr><th scope="col">Versão</th><th scope="col">Pontuação</th><th scope="col">Gravidade</th><th scope="col">Por</th></tr></thead><tbody>${v.cvss_all.map(m=>`<tr${m.ver===v.cvss_ver&&m.score===v.cvss&&m.by===v.cvss_by?' class="sel"':''}><td>v${esc(m.ver)}</td><td class="num">${esc(String(m.score).replace('.',','))}</td><td>${esc(m.sev||'—')}</td><td>${esc(m.by||'—')}</td></tr>${m.vector?`<tr class="vec"><td colspan="4"><code>${esc(m.vector)}</code></td></tr>`:''}`).join('')}</tbody></table>`:'')+`<p class="muted small">${esc((D.config&&D.config.recent&&D.config.recent.cvss_rule)||'Pontuação exibida = pontuação usada na classificação.')}</p>`)+
+  ((v.divergencias||[]).length?psec('Divergências entre fontes',`<ul class="aff">${v.divergencias.map(d=>`<li><b>${esc(d.fonte)}</b> informa “${esc(d.valor||'')}”${(d.oficial||[]).length?`; o registro oficial informa “${esc(d.oficial.join('”, “'))}”`:''}.</li>`).join('')}</ul><p class="muted small">Nenhum valor foi descartado; o registro oficial (CNA) tem precedência na exibição.</p>`):'')+
+  (v.ssvc?psec('SSVC (CISA)',dl2({'Exploração':esc(SSVC_PT[v.ssvc.exploitation]||v.ssvc.exploitation||'N/D'),'Automatizável':esc(SSVC_PT[v.ssvc.automatable]||v.ssvc.automatable||'N/D'),'Impacto técnico':esc(SSVC_PT[v.ssvc.technical_impact]||v.ssvc.technical_impact||'N/D'),'Avaliado por':esc(v.ssvc.by||'—')})):'')+
+  psec('EPSS',withheld('epss')?'<p class="muted">Valor indisponível nesta distribuição.</p>':v.epss!=null?dl2({'Probabilidade (30 dias)':epssMeter(v),'Percentil':esc(v.pct!=null?(v.pct*100).toFixed(1):'N/D'),'Data do modelo':fDay(v.epss_date)}):'<p class="muted">N/D na última coleta.</p>')+
   psec('CISA KEV',v.kev?dl2({'Entrada no catálogo':fDay(v.kev),'Prazo federal EUA':v.due?fDay(v.due):'—','Uso em ransomware':esc(v.ransomware||'N/D')}):'<p class="muted">Não consta no catálogo KEV coletado.</p>')+
   psec('Evidências de exploração',`<p>${esc(v.exp||(v.kev?'Exploração confirmada pela inclusão no CISA KEV.':'Sem evidência de exploração nos dados coletados.'))}</p>`)+
   psec('Recomendações de correção',`<p>${esc(v.patch||'Consultar o boletim do fabricante.')}</p>`)+
@@ -265,7 +282,12 @@ const RA=()=>D.ransomware_agg||null;
 const aggRows=dim=>{const a=RA();if(!a)return [];return (a.views[dim]||[]).filter(b=>inP(weekStart(b.week))||ageDays(weekStart(b.week))<=F.p+7).flatMap(b=>b.rows.map(r=>({week:b.week,dim,key:r.key,n:r.n,pooled:!!r.pooled})))};
 const sumBy=rows=>{const c={};rows.forEach(r=>{c[r.key]=(c[r.key]||0)+r.n});return Object.entries(c).sort((a,b)=>b[1]-a[1])};
 const DIM={group:'Grupo',country:'País',sector:'Setor'};
-const DEF_TXT='P1: adicionada ao CISA KEV nos últimos 14 dias e, além disso, na watchlist, com uso conhecido em ransomware, EPSS ≥ 50% ou CVSS ≥ 9. P2: demais vulnerabilidades do KEV. P3: CVSS ≥ 9 sem exploração confirmada, com EPSS ≥ 10% ou na watchlist. P4: informativo. Regra v0 calculada só com dados publicáveis; não indica que o seu ambiente esteja vulnerável.';
+const DEF_V0='P1: adicionada ao CISA KEV nos últimos 14 dias e, além disso, na watchlist, com uso conhecido em ransomware, EPSS ≥ 50% ou CVSS ≥ 9. P2: demais vulnerabilidades do KEV. P3: CVSS ≥ 9 sem exploração confirmada, com EPSS ≥ 10% ou na watchlist. P4: informativo. Regra v0 calculada só com dados publicáveis; não indica que o seu ambiente esteja vulnerável.';
+const DEF_V1='Prioridade operacional v1, separada da gravidade técnica (CVSS). P1 Ação imediata: exploração confirmada (CISA KEV ou SSVC) com uso em ransomware ou exploração automatizável de impacto total. P2 Alta: exploração confirmada, ou EPSS no percentil 95 ou acima. P3 Avaliar: CVSS ≥ 9 com EPSS ou exploração desconhecidos; CVSS ≥ 7 com exploração desconhecida e exploração automatizável ou impacto total; CVSS ≥ 7 sem EPSS e com exploração desconhecida; prova de conceito com CVSS ≥ 7; EPSS no percentil 80 ou acima; telecom/borda com CVSS ≥ 7. P4 Monitorar: sinais conhecidos e baixos ou gravidade abaixo de 7. Sinal ausente nunca é lido como risco baixo e aparece como indisponível. Dentro de cada faixa: gravidade e depois EPSS. Não indica que o seu ambiente esteja vulnerável.';
+const PV=()=>D&&D.presentation&&D.presentation.prioritization==='v1'?'v1':'v0';
+const PDESC={P1:'Ação imediata',P2:'Alta',P3:'Avaliar',P4:'Monitorar'};
+const DEF_TXT_=()=>PV()==='v1'?DEF_V1:DEF_V0;
+
 
 // ---------------- filtros por módulo ----------------
 const FILTERS={overview:['period','tech','vendor'],vulns:['period','base','tech','vendor','prio','sev'],ransom:['period'],actors:[],iocs:['period'],brasil:['period'],watch:['period'],hunt:['prio'],brief:['period'],sources:[]};
@@ -333,10 +355,12 @@ const plural=(n,s,p)=>`${n} ${n===1?s:p}`;
 const fBRT=v=>{if(!v)return '—';const d=parseD(v);if(isNaN(d))return String(v);const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{...TZ,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(d).map(x=>[x.type,x.value]));return `${p.day}/${p.month}/${p.year} · ${p.hour}h${p.minute} BRT`};
 const cap=t=>t&&t!=='—'?t.charAt(0).toUpperCase()+t.slice(1):t;
 const waitingFirst=s=>!s.error&&!s.fetched_at&&!s.last_success&&(/aguardando/i.test(s.reason||'')||s.kind==='not_run'||!s.last_attempt);
+// origem do disparo: "workflow_dispatch" pode ser manual OU agendador externo; só o campo run.origin distingue
+const trigTxt=r=>{const ev=r&&r.event,o=r&&r.origin;if(o==='agendador-externo')return 'agendador externo';if(ev==='schedule')return 'agendado (GitHub)';if(ev==='workflow_dispatch')return 'sob demanda (manual ou externo sem origem registrada)';return ev||null};
 const covCls=s=>{const e=effSt(s);if(e==='LIVE'||e==='EMPTY')return 'LIVE';if(e==='DEGRADED')return 'DEG';if(e==='STALE')return 'STALE';return waitingFirst(s)?'WAIT':'OFF'};
 function renderMeta(){if(!D)return;
  if(D.seed){$('meta').textContent='Aguardando a primeira coleta automática.';$('coverage').className='coverage';$('coverage').innerHTML='<div class="cov-row"><span class="cov-main">Sem coleta</span></div>';return}
- const ev=D.run&&D.run.event;const evTxt=ev==='schedule'?'agendado':ev==='workflow_dispatch'?'manual':ev?ev:null;
+ const evTxt=trigTxt(D.run);
  $('meta').innerHTML=`<span class="m-lab">Última coleta <span class="dot" aria-hidden="true">•</span></span><b class="num m-full">${esc(fLong(D.generated_at))}</b><span class="m-short">${esc(fLong(D.generated_at).replace(/ \d{4},/,' •'))}</span><span class="m-long"> <span class="dot" aria-hidden="true">•</span>${esc(ageTxt(D.generated_at))}${evTxt?` <span class="dot" aria-hidden="true">•</span>disparo ${esc(evTxt)}`:''}</span>`;
  if(D.generated_at&&(Date.now()-parseD(D.generated_at))/6e4>STALE_EXEC_MIN)$('meta').insertAdjacentHTML('beforeend',' <span class="m-warn"><span class="dot" aria-hidden="true">•</span>dados desatualizados</span>');
  const ents=Object.entries(D.sources);
@@ -348,8 +372,10 @@ function renderMeta(){if(!D)return;
  act.forEach(([nm,s])=>{const c=covCls(s);covOf[nm]=c;cnt[c]++});
  const n=act.length,k=cnt.LIVE,usable=k+cnt.DEG;
  covState=!n?'none':k===n?'full':usable===0&&cnt.STALE===0?'down':usable===0?'stale':'partial';
- const LBL={full:['Cobertura atualizada','okc'],partial:['Cobertura parcial','warn'],stale:['Cobertura desatualizada','clock'],down:['Cobertura indisponível','xc'],none:['Fontes suspensas por licenciamento','lock']}[covState];
+ // cobertura OPERACIONAL (habilitadas em dia; suspensas não contam) separada da ABRANGÊNCIA (habilitadas/cadastradas)
+ const LBL={full:['Cobertura operacional atualizada','okc'],partial:['Cobertura operacional parcial','warn'],stale:['Cobertura operacional desatualizada','clock'],down:['Cobertura operacional indisponível','xc'],none:['Nenhuma fonte em operação','xc']}[covState];
  const mainTxt=covState==='down'||covState==='none'?LBL[0]:`${LBL[0]} · ${k} de ${n}`;
+ const abrTxt=HIDDEN()?`Fontes ativas · ${n}`:`Abrangência · ${n} de ${ents.length} fontes habilitadas`;
  const sd=$('sdot');if(sd){sd.className='sdot '+covState;sd.title=LBL[0]}
  const ss=$('sideStatus');if(ss)ss.innerHTML=[[k,'em dia','i-ok'],[cnt.DEG,'qualidade parcial','i-deg'],[cnt.STALE,cnt.STALE===1?'atrasada':'atrasadas','i-late'],[cnt.WAIT,'aguardando 1ª coleta','i-wait'],[cnt.OFF,cnt.OFF===1?'indisponível':'indisponíveis','i-off'],[susp,susp===1?'suspensa':'suspensas','i-susp']].filter((x,i)=>i===0||x[0]).map(([c,t,cl])=>`<span><i class="${cl}" aria-hidden="true"></i>${c} ${t}</span>`).join('');
  const COVTXT={LIVE:['Atualizada','st-ok'],DEG:['Qualidade parcial','st-deg'],STALE:['Desatualizada','st-late'],WAIT:['Aguardando 1ª coleta','st-wait'],OFF:['Indisponível','st-off']};
@@ -362,7 +388,8 @@ function renderMeta(){if(!D)return;
  if(cnt.STALE)items.push(`<span class="cov-item"><i class="i-late" aria-hidden="true"></i>${plural(cnt.STALE,'atrasada','atrasadas')}</span>`);
  if(cnt.WAIT)items.push(`<span class="cov-item"><i class="i-wait" aria-hidden="true"></i>${cnt.WAIT} aguardando a 1ª coleta</span>`);
  if(cnt.OFF)items.push(`<span class="cov-item"><i class="i-off" aria-hidden="true"></i>${plural(cnt.OFF,'indisponível','indisponíveis')}</span>`);
- if(susp)items.push(`<span class="cov-item susp" title="Fontes com publicação suspensa por licenciamento (LIC-001); não contam como falha"><i class="i-susp" aria-hidden="true"></i>${susp} suspensa${susp===1?'':'s'}<span class="sr-only"> por licenciamento</span></span>`);
+ items.push(`<span class="cov-item abr" title="Fontes habilitadas sobre o total cadastrado; não afeta a cobertura operacional">${esc(abrTxt)}</span>`);
+ if(susp)items.push(`<span class="cov-item susp" title="Fontes fora de operação; não contam como falha"><i class="i-susp" aria-hidden="true"></i>${susp} suspensa${susp===1?'':'s'}<span class="sr-only"> (fora de operação)</span></span>`);
  $('coverage').className='coverage '+covState;
  $('coverage').innerHTML=`<div class="cov-row"><span class="cov-main">${ic(LBL[1],22)}<span>${esc(mainTxt)}</span></span>${items.join('')}
   <span class="cov-actions"><a class="linkish" href="#sources"><span class="lbl">Ver fontes</span>${ic('ext',16)}</a><button type="button" class="cov-toggle" id="covBtn" aria-expanded="${covOpen}" aria-controls="covDetail" aria-label="${covOpen?'Ocultar detalhes da cobertura':'Detalhes da cobertura'}"><span class="lbl">Detalhes</span>${ic('chevd',18)}</button></span></div>
@@ -374,19 +401,26 @@ function renderMeta(){if(!D)return;
 
 // ---------------- exportação ----------------
 const VCSV=[['Prioridade',o=>o.prio],['CVE',o=>o.cve],['Fabricante',o=>o.vendor||''],['Produto',o=>o.product||''],['Publicação',o=>o.pub||''],['CVSS',cvssTxt],['EPSS',epssTxt],['CISA KEV',o=>o.kev||''],['Exploração',o=>o.exp||''],['Correção',o=>o.patch||''],['Fonte',o=>safeUrl(o.src)||''],
- // E3B (DATA-007..012): colunas novas no fim, para não quebrar planilhas existentes
+ // E3B: colunas novas no fim, para não quebrar planilhas existentes
+ ['Descrição da prioridade',o=>o.prio_desc||''],['Justificativa da prioridade',o=>o.prio_reason||''],['Gravidade técnica',o=>o.sev||''],['Sinais indisponíveis',o=>(o.prio_unknown||[]).join(' | ')],
  ['Versão CVSS',o=>withheld('cvss')||o.cvss==null?'':o.cvss_ver||''],['CVSS pontuado por',o=>withheld('cvss')?'':o.cvss_by||''],['Todas as pontuações CVSS',o=>withheld('cvss')?'':(o.cvss_all||[]).map(m=>`v${m.ver} ${m.score} ${m.by||''}`.trim()).join(' | ')],
  ['Última modificação (NVD)',o=>o.mod||''],['Versões afetadas (CPE do NVD)',affTxt],['CPE',o=>(o.cpe||[]).join(' | ')],['CWE',o=>(o.cwe||[]).join(' | ')],
- ['Detalhe NVD consultado em',o=>o.nvd_at||''],['Detalhe NVD vencido',o=>o.nvd_stale?'sim':''],['Origem fabricante/produto',o=>((o.fprov||{}).vendor||'').replace(':',': ')],['Origem CVSS',o=>((o.fprov||{}).cvss||'').replace(':',': ')]];
+ ['Detalhe NVD consultado em',o=>o.nvd_at||''],['Detalhe NVD vencido',o=>o.nvd_stale?'sim':''],['Origem fabricante/produto',o=>((o.fprov||{}).vendor||'').replace(':',': ')],['Origem CVSS',o=>((o.fprov||{}).cvss||'').replace(':',': ')],
+ // E3: nenhum produto omitido em silêncio — todos, com versões, correção e fonte; total e omitidos explícitos
+ ['Nº de produtos afetados',o=>String(o.affected_total||(o.affected||[]).length||0)],['Produtos afetados (todos)',affTxt],
+ ['Produtos não listados (além do limite)',o=>String(Math.max(0,(o.affected_total||0)-(o.affected||[]).length))],
+ ['Vetores CVSS',o=>withheld('cvss')?'':(o.cvss_all||[]).filter(m=>m.vector).map(m=>`${m.by||''}: ${m.vector}`).join(' | ')],
+ ['SSVC',o=>o.ssvc?`exploração=${o.ssvc.exploitation||''}; automatizável=${o.ssvc.automatable||''}; impacto=${o.ssvc.technical_impact||''} (${o.ssvc.by||''})`:''],
+ ['Divergências entre fontes',o=>(o.divergencias||[]).map(d=>`${d.fonte}: ${d.valor||''}`).join(' | ')]];
 const vCsv=rows=>csvStr([VCSV.map(c=>c[0]),...rows.map(o=>VCSV.map(c=>c[1](o)))]);
 const exportTable=(t,name)=>download(name,csvStr([t.cols.filter(c=>c.h).map(c=>c.h),...t.rows.map(o=>t.cols.filter(c=>c.h).map(c=>c.v(o)))]));
 function exportState(){
  if(!D)return {n:0,why:'Dados ainda não carregados.'};
  if(cur==='vulns'){const n=sortedVulns().length;return {n,why:n?'':'Exportação indisponível: nenhum registro no recorte atual.',run:()=>download('vulnerabilidades.csv',vCsv(sortedVulns()))}}
  if(cur==='overview'){const r=vulnRows({base:'any',prios:new Set(),sev:'all'}).sort(prioCmp);return {n:r.length,why:r.length?'':'Exportação indisponível: nenhuma vulnerabilidade no período.',run:()=>download('visao-geral-vulnerabilidades.csv',vCsv(r))}}
- if(cur==='iocs'){const r=iocRows();return {n:r.length,why:r.length?'':groupSuspended(IOC_SRCS)?'Exportação indisponível: fontes de IOCs suspensas.':'Exportação indisponível: nenhum indicador no recorte.',run:()=>download('iocs.csv',csvStr([IOC_COLS.map(c=>c[0]),...r.map(o=>IOC_COLS.map(c=>c[1](o)))]))}}
+ if(cur==='iocs'){const r=iocRows();return {n:r.length,why:r.length?'':groupSuspended(IOC_SRCS())?'Exportação indisponível: fontes de IOCs suspensas.':'Exportação indisponível: nenhum indicador no recorte.',run:()=>download('iocs.csv',csvStr([IOC_COLS.map(c=>c[0]),...r.map(o=>IOC_COLS.map(c=>c[1](o)))]))}}
  if(cur==='sources'){const r=srcRows();return {n:r.length,why:'',run:()=>download('status-das-fontes.csv',csvStr([['Fonte','Categoria','Integração','Estado','Situação','Registros','Última coleta válida','Cobertura temporal','Motivo'],...r.map(x=>[x.n,x.cat,x.int,x.e,x.kind,x.s.fetched_at||x.e==='EMPTY'?x.s.count??0:'',x.s.fetched_at||'',x.cov,x.why])]))}}
- if(cur==='ransom'){const a=RA(),off=(modes()['Ransomware.live']||'suspended')==='suspended';const r=off||!a?[]:['group','country','sector'].flatMap(aggRows);return {n:r.length,why:r.length?'':'Exportação indisponível: dados de ransomware suspensos.',run:()=>download('ransomware-agregado.csv',csvStr([['Semana ISO','Visão','Categoria','Alegações','Observação'],...r.map(o=>[o.week,DIM[o.dim]||o.dim,o.key,o.n,o.pooled?'Agrupado (células < k)':''])]))}}
+ if(cur==='ransom'){const a=RA(),off=RW_OFF();const r=off||!a?[]:['group','country','sector'].flatMap(aggRows);return {n:r.length,why:r.length?'':HIDDEN()?'Este módulo não tem tabela exportável.':'Exportação indisponível: dados de ransomware suspensos.',run:()=>download('ransomware-agregado.csv',csvStr([['Semana ISO','Visão','Categoria','Alegações','Observação'],...r.map(o=>[o.week,DIM[o.dim]||o.dim,o.key,o.n,o.pooled?'Agrupado (células < k)':''])]))}}
  return {n:0,why:cur==='brief'?'Use “Copiar briefing” ou “Imprimir / salvar PDF” no próprio briefing.':'Este módulo não tem tabela exportável.'};
 }
 function renderExport(){const s=exportState();const b=$('csvAll');b.disabled=!s.n;b.title=s.n?`Exporta ${s.n} registro(s) do recorte atual`:s.why;const m=$('csvM');if(m){m.disabled=!s.n;$('csvMWhy').textContent=s.n?`${s.n} registro(s) do recorte atual`:s.why}$('csvWhy').textContent=s.why}
@@ -406,13 +440,13 @@ function kpiCard(id,label,value,isTxt,meta,pop,href){
  <p class="km" id="km-${id}">${meta}</p></div>${ic('chev',20,'kgo-arrow')}
  <details class="kinfo"><summary aria-label="Como é calculado: ${esc(label.split('|')[0])}">${ic('info',18)}</summary><div class="pop">${pop}</div></details></div>`}
 function renderOverview(){
- const stShort=n=>{const s=D.sources[n];const e=effSt(s);const [t,c]=ST_PT[e]||[e,'st-off'];const a=srcAvail(n);const sn={'CISA KEV':'KEV','NIST NVD':'NVD','CISA Advisories':'CISA'}[n]||n;return `<span class="st ${c}"><span class="srcn"><span class="srcn-l">${esc(n)}</span><span class="srcn-s" aria-hidden="true">${esc(sn)}</span> · </span>${esc(a.ok?t:a.txt)}</span>`};
+ const stShort=n=>{const s=D.sources[n];const e=effSt(s);const [t,c]=(e==='LIVE'&&s&&s.origin)?['gravada','st-late']:ST_PT[e]||[e,'st-off'];const a=srcAvail(n);const sn={'CISA KEV':'KEV','NIST NVD':'NVD','CISA Advisories':'CISA'}[n]||n;return `<span class="st ${c}"><span class="srcn"><span class="srcn-l">${esc(n)}</span><span class="srcn-s" aria-hidden="true">${esc(sn)}</span> · </span>${esc(a.ok?t:a.txt)}</span>`};
  const kevA=srcAvail('CISA KEV'),nvdA=srcAvail('NIST NVD'),advA=srcAvail(ADV);
  const p1=KPI.p1.rows().length,kev=KPI.kev.rows().length,crit=KPI.crit.rows().length,adv=advRows();
  const per=esc(perTxt());
  const popTxt=(def,base,src)=>`<p>${esc(def)}</p><p class="muted">Janela: ${per} · base: ${esc(base)} · fonte: ${esc(src)}${F.t?` · tecnologia “${esc(F.t)}”`:''}${F.v?` · fabricante “${esc(F.v)}”`:''}.</p><p class="muted">Clique no cartão para abrir a lista correspondente.</p>`;
  const cards=[
-  kpiCard('p1','P1 no KEV',kevA.ok?p1:kevA.txt,!kevA.ok,`<span>${per}</span>${stShort('CISA KEV')}`,popTxt(DEF_TXT,KPI.p1.base,'CISA KEV'),'#vulns'),
+  kpiCard('p1','P1 no KEV',kevA.ok?p1:kevA.txt,!kevA.ok,`<span>${per}</span>${stShort('CISA KEV')}`,popTxt(DEF_TXT_(),KPI.p1.base,'CISA KEV'),'#vulns'),
   kpiCard('kev','Adições ao KEV',kevA.ok?kev:kevA.txt,!kevA.ok,`<span>${per}</span>${stShort('CISA KEV')}`,popTxt(`Entradas no catálogo CISA KEV dentro da janela. Catálogo completo: ${D.kev_catalog?.total??'N/D'} itens (versão ${D.kev_catalog?.version??'N/D'}).`,KPI.kev.base,'CISA KEV'),'#vulns'),
   kpiCard('crit','Críticas publicadas|Críticas',withheld('cvss')?'suspenso':(nvdA.ok||kevA.ok)?crit:nvdA.txt,withheld('cvss')||!(nvdA.ok||kevA.ok),`<span>${per} · CVSS ≥ 9</span>${stShort('NIST NVD')}`,popTxt(`CVEs com CVSS ≥ 9 publicados na janela (no KEV ou não), pela mesma pontuação exibida e usada na classificação. Fora do KEV, o NVD cobre ${nvdCov(false)}. CVSS ausente não entra na contagem e nunca é tratado como zero.`,KPI.crit.base,'NIST NVD'),'#vulns'),
   kpiCard('adv','Avisos da CISA|Avisos CISA',advA.ok?adv.length:advA.txt,!advA.ok,`<span>${per}</span>${stShort(ADV)}`,popTxt('Avisos publicados pela CISA na janela. Só título e link são exibidos (modo somente links). O filtro de fabricante não se aplica a avisos.','data do aviso',ADV),'#advPane')
@@ -429,7 +463,7 @@ function renderOverview(){
  $('prioMoreM').innerHTML=all.length?`Ver todas (${all.length}) ${ic('arrow',18)}`:'';$('prioMoreM').onclick=e=>{e.preventDefault();goVulns({base:'any'})};
  if(!kevA.ok&&!nvdA.ok&&!all.length){$('prioList').innerHTML=`<p class="empty"><b>Dados de vulnerabilidade indisponíveis.</b> Nenhuma coleta válida do KEV ou do NVD.</p>`}
  else if(!top.length){$('prioList').innerHTML=`<p class="empty">Nenhuma vulnerabilidade no recorte atual (${esc(perTxt())}${F.t?', tecnologia “'+esc(F.t)+'”':''}${F.v?', fabricante “'+esc(F.v)+'”':''}).</p>`}
- else $('prioList').innerHTML=`<table class="plist"><colgroup><col class="w-cve"><col class="w-prod"><col class="w-prio"><col><col class="w-kev"><col class="w-chev"></colgroup><thead class="sr-only"><tr><th scope="col">CVE</th><th scope="col">Produto</th><th scope="col">Prioridade</th><th scope="col">Motivo</th><th scope="col">Entrada no KEV</th><th scope="col">Abrir</th></tr></thead><tbody>${top.map(v=>`<tr class="row" tabindex="0" data-cve="${esc(v.cve)}" aria-label="${esc(v.prio+' '+v.cve)}"><td class="c-cve"><span class="cvel">${esc(v.cve)}</span></td><td class="c-prod"><span class="ell" title="${esc([v.vendor,v.product].filter(Boolean).join(' '))}">${esc([v.vendor,v.product].filter(Boolean).join(' ')||'—')}</span></td><td class="c-prio">${pb(v.prio)}</td><td class="c-reason2 reason"><span class="ell" title="${esc(v.prio_reason||'')}">${esc(v.prio_reason||'')}</span></td><td class="c-kev num" title="Entrada no KEV">${v.kev?fShort(v.kev):'<span class="muted">fora do KEV</span>'}</td><td class="chev">${ic('chev',18)}</td></tr>`).join('')}</tbody></table>`;
+ else $('prioList').innerHTML=`<table class="plist"><colgroup><col class="w-cve"><col class="w-prod"><col class="w-prio"><col><col class="w-kev"><col class="w-chev"></colgroup><thead class="sr-only"><tr><th scope="col">CVE</th><th scope="col">Produto</th><th scope="col">Prioridade</th><th scope="col">Motivo</th><th scope="col">Entrada no KEV</th><th scope="col">Abrir</th></tr></thead><tbody>${top.map(v=>`<tr class="row" tabindex="0" data-cve="${esc(v.cve)}" aria-label="${esc(v.prio+' '+v.cve)}"><td class="c-cve"><span class="cvel">${esc(v.cve)}</span></td><td class="c-prod"><span class="ell" title="${esc(prodLbl(v))}">${esc(prodLbl(v)||'—')}</span></td><td class="c-prio">${pb(v.prio)}</td><td class="c-reason2 reason"><span class="ell" title="${esc(v.prio_reason||'')}">${esc(v.prio_reason||'')}</span></td><td class="c-kev num" title="Entrada no KEV">${v.kev?fShort(v.kev):'<span class="muted">fora do KEV</span>'}</td><td class="chev">${ic('chev',18)}</td></tr>`).join('')}</tbody></table>`;
  bindRows($('prioList'),top);
  // fabricantes: top 5 + Outros (+ não informado), soma = total de adições
  const kv=vulnRows({base:'kev',prios:new Set(),sev:'all'});
@@ -446,7 +480,7 @@ function renderOverview(){
  // avisos oficiais
  $('advSub').textContent=advA.ok?`${adv.length} no período${F.v?' · sem filtro de fabricante':''}`:'';
  const show5=advOpen?adv.length:4;
- $('advList').innerHTML=!advA.ok?`<p class="empty"><b>${advA.txt==='aguardando coleta'?'Aguardando a primeira coleta.':advA.txt==='suspenso'?'Publicação suspensa.':'Fonte indisponível.'}</b> Sem dados de avisos — isso não significa zero avisos.</p>`
+ $('advList').innerHTML=!advA.ok?`<p class="empty"><b>${advA.txt==='aguardando coleta'?'Aguardando a primeira coleta.':advA.txt==='suspenso'?'Fonte fora de operação.':'Fonte indisponível.'}</b> Sem dados de avisos — isso não significa zero avisos.</p>`
   :adv.length?`<ul class="alist">${adv.slice(0,show5).map(n=>{const u=safeUrl(n.link);return `<li>${ic('doc',22,'aico')}<div>${u?`<a class="at" href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="${esc(n.title)}">${esc(n.title)}</a>`:`<span class="at">${esc(n.title)}</span>`}<span class="ad">${esc(fLong(n.date))} · ${esc(n.feed||ADV)}</span></div>${u?`<a class="ext" href="${esc(u)}" target="_blank" rel="noopener noreferrer" aria-label="Abrir aviso na CISA (nova aba)" tabindex="-1">${ic('ext',16)}</a>`:'<span></span>'}</li>`}).join('')}</ul>${adv.length>4?`<button type="button" class="linkish" id="advMore">${advOpen?'Mostrar menos':`Mostrar todos (${adv.length})`}</button>`:''}`
   :`<p class="empty">Coleta válida, nenhum aviso no período.</p>`;
  const am=$('advMore');if(am)am.onclick=()=>{advOpen=!advOpen;renderOverview();applyBars();$('advMore').focus()};
@@ -478,8 +512,8 @@ function renderSeries(kevA){
  ${gaps?`<div class="legend"><span><i></i>Adições no dia</span><span><i class="g"></i>Sem cobertura: fora da janela de coleta de ${kd} dias ou após a última coleta (${fDay(gen)})</span></div>`:''}
  <table class="sr-only"><caption>Adições ao KEV por dia</caption><thead><tr><th>Dia</th><th>Adições</th></tr></thead><tbody>${pts.map(p=>`<tr><td>${fDay(p.d)}</td><td>${p.gap?'sem cobertura':p.n}</td></tr>`).join('')}</tbody></table>`;
 }
-// ---------------- CTI-010: Últimas CVEs coletadas ----------------
-// CTI-010: três recortes distintos — publicadas, atualizadas e adicionadas ao KEV (cada um pela própria data)
+// ---------------- Últimas CVEs coletadas ----------------
+// três recortes distintos — publicadas, atualizadas e adicionadas ao KEV (cada um pela própria data)
 const REC={pub:{l:'Publicadas recentemente',col:'Publicação',ord:'data de publicação',f:'pub'},mod:{l:'Atualizadas recentemente',col:'Atualização (NVD)',ord:'data de atualização no NVD',f:'mod'},kev:{l:'Adicionadas ao KEV',col:'Entrada no KEV',ord:'data de entrada no KEV',f:'kev'}};
 const recCmp=f=>(a,b)=>String(b[f]||'').localeCompare(String(a[f]||''))||b.cve.localeCompare(a.cve);
 const latestRows=(rec=LF.rec)=>{const f=REC[rec].f;return D.vulns.filter(v=>!!v[f]&&inP(v[f])&&techOk(v)&&venOk(v)&&sevOk(v,LF.sev)&&(rec!=='mod'||(v.mod!==v.pub&&(!Array.isArray(v.rec_in)||v.rec_in.includes('mod'))))).sort(recCmp(f))};
@@ -487,7 +521,7 @@ function renderLatest(){
  const kevA=srcAvail('CISA KEV'),nvdA=srcAvail('NIST NVD');const c=D.config||{};
  const rows=latestRows();const top=rows.slice(0,10);const RC=REC[LF.rec];const rw=c.recent||{};
  const g=parseD(D.generated_at);const recent=(d,days)=>d&&(g-parseD(d))/864e5<=days;
- $('latestHead').innerHTML=`<span class="lt-ico">${ic('clock',30)}</span><div class="lt-tt"><div class="lt-t1"><h2 id="hLatest">Últimas CVEs coletadas</h2><span class="badge-partial" title="Não é cobertura global: recorte por gravidade e por janela no NVD; o CVE Program (fonte primária) aguarda licenciamento${(c.recent||{}).truncated?'; limite de páginas atingido nesta coleta':''}">Cobertura parcial</span></div><p class="pane-sub">${esc(RC.l)} • ordenadas por ${esc(RC.ord)} • ${LF.rec==='mod'?`NVD: ${esc(rw.pub_days?`críticas (CVSS ≥ ${String(rw.mod_min_cvss??9).replace('.',',')}) atualizadas em ${rw.mod_days} dias`:nvdCov(true))}`:LF.rec==='kev'?`KEV: entradas dos últimos ${esc(c.kev_days||30)} dias`:`KEV (qualquer gravidade, ${esc(c.kev_days||30)} dias) e NVD (${esc(nvdCov(true).split(';')[0])})`}</p></div>
+ $('latestHead').innerHTML=`<span class="lt-ico">${ic('clock',30)}</span><div class="lt-tt"><div class="lt-t1"><h2 id="hLatest">Últimas CVEs coletadas</h2><span class="badge-partial" title="Não é cobertura global: recorte por gravidade e por janela no NVD${(c.recent||{}).truncated?'; limite de páginas atingido nesta coleta':''}">Cobertura parcial</span></div><p class="pane-sub">${esc(RC.l)} • ordenadas por ${esc(RC.ord)} • ${LF.rec==='mod'?`NVD: ${esc(rw.pub_days?`críticas (CVSS ≥ ${String(rw.mod_min_cvss??9).replace('.',',')}) atualizadas em ${rw.mod_days} dias`:nvdCov(true))}`:LF.rec==='kev'?`KEV: entradas dos últimos ${esc(c.kev_days||30)} dias`:`KEV (qualquer gravidade, ${esc(c.kev_days||30)} dias) e NVD (${esc(nvdCov(true).split(';')[0])})`}</p></div>
   <div class="lt-ctl"><span class="selectish sm"><label class="sr-only" for="lRec">Recorte</label><select id="lRec">${Object.entries(REC).map(([k,o])=>`<option value="${k}"${LF.rec===k?' selected':''}>${esc(o.l)}</option>`).join('')}</select>${ic('chevd',18)}</span><span class="selectish sm"><label class="sr-only" for="lSev">Severidade</label><select id="lSev">${Object.entries(SEVS).map(([k,l])=>`<option value="${k}"${LF.sev===k?' selected':''}>Severidade: ${esc(k==='crit'?'Crítica':l)}</option>`).join('')}</select>${ic('chevd',18)}</span>
   <span class="selectish sm"><label class="sr-only" for="lVen">Fabricante (filtro geral)</label><select id="lVen"><option value="">Fabricante: Todos</option>${vendorList().map(x=>`<option value="${esc(x)}"${F.v===x?' selected':''}>Fabricante: ${esc(x)}</option>`).join('')}</select>${ic('chevd',18)}</span>
   ${rows.length?`<a class="btn btn-primary btn-sm d-only2" href="#vulns" id="latestAll">Ver todas <span class="sr-only">(${rows.length})</span>${ic('arrow',18)}</a>`:''}
@@ -505,8 +539,8 @@ function renderLatest(){
  let tbl;
  if(!kevA.ok&&!nvdA.ok&&!D.vulns.length)tbl=`<p class="empty"><b>Dados indisponíveis.</b> Nenhuma coleta válida do KEV ou do NVD — isso não significa zero CVEs.</p>`;
  else if(!top.length)tbl=`<p class="empty">Nenhuma CVE em “${esc(RC.l.toLowerCase())}” no recorte atual (${esc(perTxt())}${LF.sev!=='all'?', severidade '+esc(SEVS[LF.sev]):''}).</p>`;
- else tbl=`<div class="lt-wrap"><table class="lt"><thead><tr><th scope="col" aria-sort="descending">${esc(RC.col)} ${ic('down',14)}</th><th scope="col">CVE</th><th scope="col">Fabricante</th><th scope="col">Produto</th><th scope="col">CVSS</th><th scope="col">EPSS</th><th scope="col">KEV</th><th scope="col"><span class="sr-only">Detalhes</span></th></tr></thead><tbody>${top.map(v=>`<tr class="row" tabindex="0" data-cve="${esc(v.cve)}" aria-label="${esc(v.cve)}"><td class="c-pub num">${fDate(v[RC.f])}${LF.rec==='pub'?isNew(v):''}</td><td class="c-cve"><span class="cvel">${esc(v.cve)}</span></td><td class="c-vendor">${esc(v.vendor||'não informado')}</td><td class="c-prod">${esc(v.product||'—')}</td><td class="c-cvss">${cvssB(v)}</td><td class="c-epss num">${esc(epssPt(v))}</td><td class="c-kev">${kevCell(v)}</td><td class="chev">${ic('chev',18)}</td></tr>`).join('')}</tbody></table></div>
-  <ul class="lcards">${top.map(v=>`<li class="lcard row" tabindex="0" data-cve="${esc(v.cve)}" aria-label="${esc(v.cve)}"><div class="lc-top"><span class="cvel">${esc(v.cve)}</span>${ic('chev',20)}</div><div class="lc-prod">${esc([v.vendor,v.product].filter(Boolean).join(' ')||'Produto não informado')}</div><div class="lc-date">${ic('clock',16)}<span class="sr-only">${esc(RC.col)}: </span>${fDate(v[RC.f])}${LF.rec==='pub'?isNew(v):''}</div><div class="lc-meta"><span>${cvssB(v,'CVSS ')}</span><span>EPSS ${esc(epssPt(v))}</span><span class="lc-kev">KEV ${v.kev?`<span class="kev-yes">${ic('check',16)}<span class="sr-only">Sim</span></span>`:'<span class="muted">—<span class="sr-only">Não</span></span>'}</span></div></li>`).join('')}</ul>`;
+ else tbl=`<div class="lt-wrap"><table class="lt"><thead><tr><th scope="col" aria-sort="descending">${esc(RC.col)} ${ic('down',14)}</th><th scope="col">CVE</th><th scope="col">Fabricante</th><th scope="col">Produto</th><th scope="col">CVSS</th><th scope="col">EPSS</th><th scope="col">KEV</th><th scope="col"><span class="sr-only">Detalhes</span></th></tr></thead><tbody>${top.map(v=>`<tr class="row" tabindex="0" data-cve="${esc(v.cve)}" aria-label="${esc(v.cve)}"><td class="c-pub num">${fDate(v[RC.f])}${LF.rec==='pub'?isNew(v):''}</td><td class="c-cve"><span class="cvel">${esc(v.cve)}</span></td><td class="c-vendor">${esc(v.vendor||'não informado')}</td><td class="c-prod">${esc(v.product||'—')}${prodMore(v)}</td><td class="c-cvss">${cvssB(v)}</td><td class="c-epss num">${esc(epssPt(v))}</td><td class="c-kev">${kevCell(v)}</td><td class="chev">${ic('chev',18)}</td></tr>`).join('')}</tbody></table></div>
+  <ul class="lcards">${top.map(v=>`<li class="lcard row" tabindex="0" data-cve="${esc(v.cve)}" aria-label="${esc(v.cve)}"><div class="lc-top"><span class="cvel">${esc(v.cve)}</span>${ic('chev',20)}</div><div class="lc-prod">${esc(prodLbl(v)||'Produto não informado')}</div><div class="lc-date">${ic('clock',16)}<span class="sr-only">${esc(RC.col)}: </span>${fDate(v[RC.f])}${LF.rec==='pub'?isNew(v):''}</div><div class="lc-meta"><span>${cvssB(v,'CVSS ')}</span><span>EPSS ${esc(epssPt(v))}</span><span class="lc-kev">KEV ${v.kev?`<span class="kev-yes">${ic('check',16)}<span class="sr-only">Sim</span></span>`:'<span class="muted">—<span class="sr-only">Não</span></span>'}</span></div></li>`).join('')}</ul>`;
  const noPub=vulnRows({base:'any',prios:new Set(),sev:LF.sev}).filter(v=>!v[RC.f]).length;
  body.innerHTML=tbl+`${rows.length?`<a class="btn btn-primary btn-block m-only2" href="#vulns" id="latestAllM">Ver todas as CVEs (${rows.length}) ${ic('arrow',18)}</a>`:''}<p class="lfoot">Mostrando ${top.length} de ${rows.length} no recorte${noPub?` · ${noPub} sem ${LF.rec==='kev'?'entrada no KEV':LF.rec==='mod'?'data de atualização':'data de publicação'}`:''}. Datas só com dia (o horário não é coletado). Não é cobertura global. Descrição original e resumo em português no painel de detalhes.</p>`;
  const lm=$('latestAllM');if(lm)lm.onclick=e=>{e.preventDefault();goRec()};
@@ -520,7 +554,7 @@ const VCOLS=[
  {k:'prio',h:'Prioridade',cls:'c-prio',s:o=>PR[o.prio],f:o=>pb(o.prio)},
  {k:'cve',h:'CVE',cls:'c-cve',s:o=>o.cve,f:o=>`<span class="cvel">${esc(o.cve)}</span>`},
  {k:'vendor',h:'Fabricante',cls:'c-vendor',s:o=>(o.vendor||'').toLowerCase(),f:o=>`<span class="ell" title="${esc(o.vendor||'')}">${esc(o.vendor||'—')}</span>`},
- {k:'product',h:'Produto',cls:'c-product',s:o=>(o.product||'').toLowerCase(),f:o=>`<span class="ell" title="${esc(o.product||'')}">${esc(o.product||'—')}</span>`},
+ {k:'product',h:'Produto',cls:'c-product',s:o=>(o.product||'').toLowerCase(),f:o=>`<span class="ell" title="${esc(affTxt(o)||o.product||'')}">${esc(o.product||'—')}</span>${prodMore(o)}`},
  {k:'reason',h:'Motivo',cls:'c-reason',s:o=>o.prio_reason||'',f:o=>`<span class="ell" title="${esc(o.prio_reason||'')}">${esc(o.prio_reason||'')}</span>`},
  {k:'kev',h:'Entrada no KEV',cls:'c-date c-kev',s:o=>o.kev||'',f:o=>o.kev?fDay(o.kev):'<span class="muted">—</span>'},
  {k:'pub',h:'Publicação',cls:'c-date c-pub',s:o=>o.pub||'',f:o=>o.pub?fDay(o.pub):'<span class="muted">—</span>'},
@@ -533,13 +567,13 @@ function renderVulns(){
  const rows=sortedVulns();const st=VF.sort;
  const kevA=srcAvail('CISA KEV'),nvdA=srcAvail('NIST NVD');
  $('vCount').innerHTML=`<b class="num">${rows.length}</b> vulnerabilidade${rows.length===1?'':'s'} no recorte · base: ${esc(BASES[VF.base])} · ${esc(perTxt())}${F.t?` · tecnologia “${esc(F.t)}”`:''}${F.v?` · fabricante “${esc(F.v)}”`:''}${st.k?'':' · ordem: prioridade, entrada no KEV, EPSS'}`;
- $('vDef').textContent=DEF_TXT+' Ordem padrão: prioridade; empates por entrada no KEV mais recente, EPSS maior e número do CVE.';
+ $('vDef').textContent=DEF_TXT_()+' Ordem padrão: prioridade; empates por entrada no KEV mais recente, EPSS maior e número do CVE.';
  const head=`<thead><tr>${VCOLS.map(c=>`<th scope="col" class="${c.cls}" aria-sort="${st.k===c.k?(st.d>0?'ascending':'descending'):'none'}"><button type="button" data-k="${c.k}">${esc(c.h)}<span class="sorti" aria-hidden="true">${st.k===c.k?(st.d>0?'▲':'▼'):'↕'}</span></button></th>`).join('')}<th class="c-chev" scope="col"><span class="sr-only">Abrir</span></th></tr></thead>`;
  let body;
  if(!rows.length){
   const unavailable=!kevA.ok&&!nvdA.ok&&!D.vulns.length;
   body=`<tbody><tr><td colspan="${VCOLS.length+1}" class="empty">${unavailable?'<b>Dados de vulnerabilidade indisponíveis.</b> Nenhuma coleta válida do KEV ou do NVD — isso não significa zero vulnerabilidades.':'Nenhuma vulnerabilidade no recorte atual. <button type="button" class="linkish" id="vClear">Limpar filtros</button>'}</td></tr></tbody>`;
- }else body=`<tbody>${rows.slice(0,600).map(v=>`<tr class="row" tabindex="0" data-cve="${esc(v.cve)}">${VCOLS.map(c=>`<td class="${c.cls}">${c.f(v)}</td>`).join('')}<td class="c-chev">${ic('chev',18)}</td><td class="c-meta"><span class="mm1">${esc([v.vendor,v.product].filter(Boolean).join(' ')||'—')}</span><span class="mm2">${esc(v.prio_reason||'')}</span><span class="mm3">${v.kev?'KEV '+fDay(v.kev)+' · ':''}CVSS ${esc(v.cvss!=null&&!withheld('cvss')?v.cvss:withheld('cvss')?'suspenso':'aguardando avaliação')} · EPSS ${esc(epssPt(v))}</span></td></tr>`).join('')}</tbody>`;
+ }else body=`<tbody>${rows.slice(0,600).map(v=>`<tr class="row" tabindex="0" data-cve="${esc(v.cve)}">${VCOLS.map(c=>`<td class="${c.cls}">${c.f(v)}</td>`).join('')}<td class="c-chev">${ic('chev',18)}</td><td class="c-meta"><span class="mm1">${esc(prodLbl(v)||'—')}</span><span class="mm2">${esc(v.prio_reason||'')}</span><span class="mm3">${v.kev?'KEV '+fDay(v.kev)+' · ':''}CVSS ${esc(v.cvss!=null&&!withheld('cvss')?v.cvss:withheld('cvss')?'suspenso':'aguardando avaliação')} · EPSS ${esc(epssPt(v))}</span></td></tr>`).join('')}</tbody>`;
  $('tV').innerHTML=head+body;
  $('tV').querySelectorAll('th button').forEach(b=>b.onclick=()=>{const k=b.dataset.k;VF.sort={k,d:VF.sort.k===k?-VF.sort.d:1};renderVulns();applyBars();renderExport();$('tV').querySelector(`th button[data-k="${k}"]`).focus()});
  const vc=$('vClear');if(vc)vc.onclick=()=>{clearFilters();onF()};
@@ -574,7 +608,18 @@ const stOf=name=>{const s=D.sources[name];if(!s)return ['indisponível','st-off'
  const e=effSt(s);if(e==='UNAVAILABLE'&&!s.fetched_at&&/aguardando/i.test(s.reason||''))return ['coleta ainda não ocorreu','st-off','UNAVAILABLE'];
  if((e==='LIVE'&&(s.count??0)===0)||e==='EMPTY')return ['consultada, sem registros','st-ok','EMPTY'];const [t,c]=ST_PT[e]||[e,'st-off'];return [t,c,e]};
 const srcChip=name=>{const [t,c]=stOf(name);return `<span class="src-chip"><span class="st ${c}">${esc(t)}</span><span>${esc(name)}</span></span>`};
-const suspHero=(title,text,extra='')=>`<div class="susp-hero suspended" role="note"><span class="sh-ico">${ic('lock',30)}</span><div><h3>${esc(title)}</h3><p>${esc(text)}</p>${extra}</div></div>`;
+let ATK=null;   // E3: catálogo MITRE ATT&CK (attack.json); false = indisponível
+const HIDDEN=()=>!!(D&&D.presentation&&D.presentation.suspended_hidden);
+// E3: módulo sem fonte viável sai do menu (código preservado) — redução temporária de escopo, sem cadeado
+// E4: prévia com respostas gravadas — aviso permanente; nunca apresentada como coleta ao vivo
+function originBanner(){let b=$('originBanner');const o=D&&D.data_origin;if(!o){if(b)b.remove();return}
+ if(!b){b=document.createElement('div');b.id='originBanner';b.className='origin-banner';b.setAttribute('role','note');$('main').prepend(b)}
+ b.innerHTML=`<b>Prévia privada.</b> ${esc(o.nota||'Dados de respostas reais gravadas, não de coleta ao vivo.')} ${o.capturado_em?'Captura: '+esc(plainDate(o.capturado_em))+'.':''}`}
+function navScope(){const off=!!D&&HIDDEN()&&groupSuspended(IOC_SRCS())&&!(D.iocs||[]).length;document.querySelectorAll('[data-v="iocs"]').forEach(a=>a.hidden=off)}
+const ADVS=()=>[ADV,...Object.keys((D&&D.sources)||{}).filter(n=>n!==ADV&&/aviso oficial/i.test(((D.sources[n]||{}).category||'')))].filter(n=>D&&D.sources&&D.sources[n]);
+const atkLic=()=>ATK?`<p class="muted small">${esc(ATK.license.attribution)} <a href="${esc(ATK.license.url)}" target="_blank" rel="noopener noreferrer">Termos de uso</a> · ATT&CK v${esc(ATK.version||'?')} (${esc(ATK.released||'')}).</p>`:'';
+const atkRow=g=>`<li><b>${aExt(g.url,g.name)}</b> <span class="muted">${esc(g.id||'')}</span>${(g.aliases||[]).length?`<br><span class="muted small">aka ${esc(g.aliases.slice(0,4).join(', '))}</span>`:''}<br><span class="small">${esc(g.resumo_attack||'')}</span><br><span class="muted small">${(g.techniques||[]).length} técnicas · ${g.software_total||0} softwares documentados${(g.platforms||[]).length?' · plataformas: '+esc(g.platforms.slice(0,5).join(', ')):''} · revisado em ${esc(g.modified||'—')}</span>${(g.refs||[]).length?`<br><span class="small">${g.refs.map(r=>aExt(r.url,r.fonte||'referência')).join(' · ')}</span>`:''}</li>`;
+const suspHero=(title,text,extra='')=>`<div class="susp-hero suspended" role="note"><span class="sh-ico">${ic('xc',30)}</span><div><h3>${esc(title)}</h3><p>${esc(text)}</p>${extra}</div></div>`;
 const secH=(t,sub='',right='')=>`<div class="pane-h"><div><h2>${esc(t)}</h2>${sub?`<span class="pane-sub">${sub}</span>`:''}</div>${right}</div>`;
 const modHead=(kicker,lead,icon)=>`<div class="mod-head">${icon?`<span class="mh-ico">${icon}</span>`:''}<div><p class="mh-k">${esc(kicker)}</p><p class="mh-l">${esc(lead)}</p></div></div>`;
 const cveBtn=v=>`<button type="button" class="cvel linkbtn" data-open="${esc(v.cve)}">${esc(v.cve)}</button>`;
@@ -610,37 +655,37 @@ function briefData(){
 }
 function mBrief(){
  const b=briefData(),kevA=srcAvail('CISA KEV'),advA=srcAvail(ADV);const per=perTxt();
- const covTxt={full:'Cobertura atualizada',partial:'Cobertura parcial',stale:'Cobertura desatualizada',down:'Cobertura indisponível',none:'Fontes suspensas por licenciamento'}[covState]||'Cobertura';
+ const covTxt={full:'Cobertura atualizada',partial:'Cobertura parcial',stale:'Cobertura desatualizada',down:'Cobertura indisponível',none:'Nenhuma fonte em operação'}[covState]||'Cobertura';
  const sum=[
   `${b.p1.length} vulnerabilidade${b.p1.length===1?'':'s'} P1 no período (${per}), todas com exploração confirmada pela inclusão no CISA KEV.`,
   `${b.kv.length} adiç${b.kv.length===1?'ão':'ões'} ao catálogo KEV; ${b.crit.length} CVE${b.crit.length===1?'':'s'} crítica${b.crit.length===1?'':'s'} (CVSS ≥ 9) e ${b.high.length} alta${b.high.length===1?'':'s'} (CVSS 7 a 8,9) publicada${b.crit.length+b.high.length===1?'':'s'} no período${F.t||F.v?' (com os filtros de tecnologia/fabricante aplicados)':''}.`,
   `Exploração conhecida: ${b.kv.length} registro${b.kv.length===1?'':'s'} no KEV; ${b.rk.length} com uso conhecido em campanhas de ransomware segundo a CISA.`,
-  b.techs.length?`Tecnologias da watchlist global presentes em itens P1: ${b.techs.slice(0,6).map(t=>t[0]).join(', ')}.`:'Nenhuma tecnologia da watchlist global aparece em itens P1 do período.',
-  b.newsOff?`Brasil: as fontes nacionais (CERT.br, CTIR Gov) e as notícias estão suspensas por licenciamento; há ${b.brCur.length} perfil${b.brCur.length===1?'':'s'} da curadoria manual com relação ao Brasil.`:`Brasil: ${D.news.filter(n=>n.br&&inP(n.date)).length} notícia(s) com sinal de relevância nacional no período.`,
-  `Limitações: ${b.susp.length} fonte${b.susp.length===1?'':'s'} suspensa${b.susp.length===1?'':'s'} e ${b.unav.length} indisponível(is) ou atrasada(s); a coleta de CVEs é parcial (KEV e, no NVD, ${nvdCov(false)}).`];
+  HIDDEN()?null:b.techs.length?`Tecnologias da watchlist global presentes em itens P1: ${b.techs.slice(0,6).map(t=>t[0]).join(', ')}.`:'Nenhuma tecnologia da watchlist global aparece em itens P1 do período.',
+  HIDDEN()?`Brasil e telecom: ${D.vulns.filter(v=>(v.lente||{}).telecom&&inP(v.kev||v.pub)).length} vulnerabilidade(s) em tecnologias de telecom e rede no período (lente IntelSecOps).`:b.newsOff?`Brasil: não há fonte nacional de avisos nem de notícias ativa nesta distribuição; há ${b.brCur.length} perfil${b.brCur.length===1?'':'s'} da curadoria manual com relação ao Brasil.`:`Brasil: ${D.news.filter(n=>n.br&&inP(n.date)).length} notícia(s) com sinal de relevância nacional no período.`,
+  HIDDEN()?`Limitações: ${b.unav.length} fonte(s) indisponível(is) ou atrasada(s); a coleta de CVEs é parcial (KEV e, no NVD, ${nvdCov(false)}).`:`Limitações: ${b.susp.length} fonte${b.susp.length===1?'':'s'} suspensa${b.susp.length===1?'':'s'} e ${b.unav.length} indisponível(is) ou atrasada(s); a coleta de CVEs é parcial (KEV e, no NVD, ${nvdCov(false)}).`].filter(Boolean);
  const top=b.p1.slice(0,5);
  const facts=[`Arquivo de dados gerado em ${plainDate(D.generated_at)} (${covTxt.toLowerCase()}).`,`Catálogo KEV completo: ${D.kev_catalog?.total??'N/D'} itens (versão ${D.kev_catalog?.version??'N/D'}).`,`${b.kv.length} entradas no KEV no período; ${b.p1.length} classificadas como P1 pela regra v0.`,advA.ok?`${b.adv.length} aviso(s) oficial(is) da CISA no período (somente título e link).`:'Avisos oficiais da CISA: fonte aguardando a primeira coleta; sem dados (não significa zero avisos).'];
  const chg=[`Entradas no KEV com data de ${fDate(b.d1)} ou ${fDate(b.gd)} (dia da coleta e anterior; as datas não têm horário): ${b.kev2d}.`,`CVEs publicadas nesses dois dias: ${b.crit2d} crítica${b.crit2d===1?'':'s'} (CVSS ≥ 9) e ${b.high2d} alta${b.high2d===1?'':'s'} (CVSS 7 a 8,9).`,'Sem histórico comparável armazenado: nenhuma variação em relação a períodos anteriores é calculada.'];
  const inf=[...b.vend.map(([v,n])=>`${v} concentra ${n} adições ao KEV no período — possível foco de exploração neste fabricante.`),...(b.techs.length?[`Ambientes que usam ${b.techs.slice(0,3).map(t=>t[0]).join(', ')} tendem a exigir revisão prioritária, por coincidência com itens P1.`]:[])];
- const rec=[...top.map(v=>`${v.cve} (${[v.vendor,v.product].filter(Boolean).join(' ')}): ${v.patch&&v.patch!=='Ver fabricante'?'seguir a ação exigida pela CISA — aplicar as mitigações do fabricante'+(v.due?` (prazo federal EUA ${plainDate(v.due)})`:''):'consultar o boletim do fabricante'}.`),...top.flatMap(v=>b.huntFor(v).map(h=>`Executar o cenário de hunting “${h.t}” (${hSummary(hNorm(h,hunts.indexOf(h))).txt.toLowerCase()}; validação por consulta).`)).filter((x,i,a)=>a.indexOf(x)===i)];
- const lim=[`Fontes suspensas por licenciamento: ${b.susp.length?b.susp.join(', '):'nenhuma'}.`,`Fontes indisponíveis ou atrasadas: ${b.unav.length?b.unav.join(', '):'nenhuma'}.`,'Publicação de CVE disponível só como data; ausência de registro não indica ausência de ameaça.','Nenhum ambiente é considerado vulnerável ou comprometido sem evidências próprias; não há contexto organizacional, financeiro ou de ativos.'];
+ const rec=[...top.map(v=>`${v.cve} (${prodLbl(v)}): ${v.patch&&v.patch!=='Ver fabricante'?'seguir a ação exigida pela CISA — aplicar as mitigações do fabricante'+(v.due?` (prazo federal EUA ${plainDate(v.due)})`:''):'consultar o boletim do fabricante'}.`),...top.flatMap(v=>b.huntFor(v).map(h=>`Executar o cenário de hunting “${h.t}” (${hSummary(hNorm(h,hunts.indexOf(h))).txt.toLowerCase()}; validação por consulta).`)).filter((x,i,a)=>a.indexOf(x)===i)];
+ const lim=[...(HIDDEN()?[]:[`Fontes fora de operação: ${b.susp.length?b.susp.join(', '):'nenhuma'}.`]),`Fontes indisponíveis ou atrasadas: ${b.unav.length?b.unav.join(', '):'nenhuma'}.`,'Publicação de CVE disponível só como data; ausência de registro não indica ausência de ameaça.','Nenhum ambiente é considerado vulnerável ou comprometido sem evidências próprias; não há contexto organizacional, financeiro ou de ativos.'];
  const threats=top.map((v,i)=>{const refs=[safeUrl(v.src)&&/nvd/.test(v.src)?aExt(v.src,'NVD'):'',v.ref_cve?aExt(v.ref_cve,'CVE.org'):''].filter(Boolean).join(' · ');
-  return `<li class="threat"><span class="th-n">${i+1}</span><div class="th-b"><div class="th-top">${cveBtn(v)} ${pb(v.prio)} <span class="th-prod">${esc([v.vendor,v.product].filter(Boolean).join(' ')||'Produto não informado')}</span></div>
+  return `<li class="threat"><span class="th-n">${i+1}</span><div class="th-b"><div class="th-top">${cveBtn(v)} ${pb(v.prio)} <span class="th-prod">${esc(prodLbl(v)||'Produto não informado')}</span></div>
   <dl class="th-dl"><dt>Justificativa</dt><dd>${esc(v.prio_reason||'—')}</dd><dt>Exploração</dt><dd>${esc(v.exp||'—')}${v.kev?` · KEV desde ${fDate(v.kev)}`:''}${/known/i.test(v.ransomware||'')?' · uso conhecido em ransomware (CISA)':''}</dd>
   <dt>Recomendação</dt><dd>${v.patch&&v.patch!=='Ver fabricante'?'Ação exigida pela CISA: aplicar as mitigações do fabricante'+(v.due?`; prazo federal EUA ${esc(plainDate(v.due))}`:'')+'.':'Consultar o boletim do fabricante.'}</dd><dt>Referência</dt><dd>${refs||'—'}</dd></dl></div></li>`}).join('');
  const block=(cls,icon,t,items,note)=>`<section class="ab ${cls}"><h3>${ic(icon,18)}${esc(t)}</h3>${items.length?`<ul>${items.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:`<p class="muted">${esc(note||'Nada a registrar.')}</p>`}${note&&items.length?`<p class="ab-note">${esc(note)}</p>`:''}</section>`;
- const meta=[['Gerado em',plainDate(D.generated_at)],['Período de referência',per],['Cobertura',covTxt],['Disparo',(D.run&&D.run.event)==='schedule'?'agendado':(D.run&&D.run.event)?'manual/'+D.run.event:'não registrado']];
+ const meta=[['Gerado em',plainDate(D.generated_at)],['Período de referência',per],['Cobertura',covTxt],['Disparo',trigTxt(D.run)||'não registrado']];
  $('m-brief').innerHTML=`<article class="brief" id="briefDoc" aria-label="Daily Intelligence Briefing">
   <header class="br-head"><img class="br-logo" src="${LOGO_H}" width="666" height="235" alt="IntelSecOps"><div class="br-tt"><p class="br-kicker">Daily Intelligence Briefing</p><h2>Briefing diário de inteligência de ameaças</h2>
    <div class="br-meta">${meta.map(([k,v])=>`<span><small>${esc(k)}</small><b>${esc(v)}</b></span>`).join('')}</div></div></header>
   <div class="br-flags"><span class="flag f-auto">${ic('check',14)}Geração automatizada e determinística, sem IA externa</span><span class="flag f-rev">${ic('warn',14)}Revisão humana pendente antes de distribuir</span><span class="flag f-cov f-${esc(covState)}">${esc(covTxt)}</span></div>
   <div class="br-actions no-print"><button type="button" class="btn btn-primary btn-sm" id="brCopyAll">${ic('doc',18)}Copiar briefing completo</button><button type="button" class="btn btn-sm" id="brCopySum">Copiar resumo executivo</button><button type="button" class="btn btn-sm" id="brPreview" aria-pressed="${document.body.classList.contains('printview')}">Visualização para impressão</button><button type="button" class="btn btn-sm" id="brPrint">Imprimir / salvar PDF</button></div>
   <section class="br-sec br-sum"><h3>Resumo executivo</h3><ul>${sum.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></section>
-  <div class="kpis br-kpis">${kpiS('k-p1','alert','Vulnerabilidades P1',kevA.ok?b.p1.length:kevA.txt,`${esc(per)} · KEV`,!kevA.ok)}${kpiS('k-kev','layers','Adições ao KEV',kevA.ok?b.kv.length:kevA.txt,`${esc(per)} · CISA KEV`,!kevA.ok)}${kpiS('k-crit','bug','Críticas publicadas',b.crit.length,`${esc(per)} · CVSS ≥ 9`)}${kpiS('k-adv','megaphone','Avisos oficiais',advA.ok?b.adv.length:advA.txt,`${esc(per)} · CISA`,!advA.ok)}${kpiS('k-sub','lock','Uso em ransomware (KEV)',kevA.ok?b.rk.length:kevA.txt,`${esc(per)} · campo da CISA`,!kevA.ok)}</div>
+  <div class="kpis br-kpis">${kpiS('k-p1','alert','Vulnerabilidades P1',kevA.ok?b.p1.length:kevA.txt,`${esc(per)} · KEV`,!kevA.ok)}${kpiS('k-kev','layers','Adições ao KEV',kevA.ok?b.kv.length:kevA.txt,`${esc(per)} · CISA KEV`,!kevA.ok)}${kpiS('k-crit','bug','Críticas publicadas',b.crit.length,`${esc(per)} · CVSS ≥ 9`)}${kpiS('k-adv','megaphone','Avisos oficiais',advA.ok?b.adv.length:advA.txt,`${esc(per)} · CISA`,!advA.ok)}${kpiS('k-sub','ransom','Uso em ransomware (KEV)',kevA.ok?b.rk.length:kevA.txt,`${esc(per)} · campo da CISA`,!kevA.ok)}</div>
   <section class="br-sec"><h3>Principais ameaças</h3>${top.length?`<ol class="threats">${threats}</ol>`:'<p class="empty">Nenhuma vulnerabilidade P1 no período.</p>'}</section>
   <div class="ab-grid">${block('ab-fact','check','Fatos',facts)}${block('ab-chg','clock','Mudanças observadas',chg,'Observações dentro da janela da coleta atual; não são variações históricas.')}${block('ab-inf','info','Inferências (identificadas como tais)',inf,'Inferências automáticas baseadas em contagem; não confirmadas por analista.')}${block('ab-rec','arrow','Recomendações',rec,'Recomendações vindas do texto oficial da CISA e da curadoria de hunting.')}${block('ab-lim','warn','Limitações da análise',lim)}</div>
   <footer class="br-foot">IntelSecOps · Global Threat Monitor — briefing montado a partir de dados públicos autorizados (CISA KEV, NIST NVD, FIRST EPSS e avisos da CISA em modo somente links). This product uses the NVD API but is not endorsed or certified by the NVD.</footer></article>`;
- const txtAll=['IntelSecOps — Daily Intelligence Briefing',...meta.map(([k,v])=>`${k}: ${v}`),'Geração automatizada e determinística · revisão humana pendente','','RESUMO EXECUTIVO',...sum.map(x=>'- '+x),'','PRINCIPAIS AMEAÇAS',...top.map((v,i)=>`${i+1}. ${v.cve} — ${[v.vendor,v.product].filter(Boolean).join(' ')} — ${v.prio} — ${v.prio_reason||''}${v.ref_cve?' — '+v.ref_cve:''}`),'','FATOS',...facts.map(x=>'- '+x),'','MUDANÇAS OBSERVADAS',...chg.map(x=>'- '+x),'','INFERÊNCIAS (não confirmadas)',...(inf.length?inf:['Nenhuma.']).map(x=>'- '+x),'','RECOMENDAÇÕES',...rec.map(x=>'- '+x),'','LIMITAÇÕES',...lim.map(x=>'- '+x)].join('\n');
+ const txtAll=['IntelSecOps — Daily Intelligence Briefing',...meta.map(([k,v])=>`${k}: ${v}`),'Geração automatizada e determinística · revisão humana pendente','','RESUMO EXECUTIVO',...sum.map(x=>'- '+x),'','PRINCIPAIS AMEAÇAS',...top.map((v,i)=>`${i+1}. ${v.cve} — ${prodLbl(v)} — ${v.prio} — ${v.prio_reason||''}${v.ref_cve?' — '+v.ref_cve:''}`),'','FATOS',...facts.map(x=>'- '+x),'','MUDANÇAS OBSERVADAS',...chg.map(x=>'- '+x),'','INFERÊNCIAS (não confirmadas)',...(inf.length?inf:['Nenhuma.']).map(x=>'- '+x),'','RECOMENDAÇÕES',...rec.map(x=>'- '+x),'','LIMITAÇÕES',...lim.map(x=>'- '+x)].join('\n');
  const txtSum=['IntelSecOps — Resumo executivo',`Gerado em ${plainDate(D.generated_at)} · período ${per} · ${covTxt}`,...sum.map(x=>'- '+x),'(Geração automatizada; revisão humana pendente.)'].join('\n');
  $('brCopyAll').onclick=()=>copy(txtAll,'Briefing copiado');$('brCopySum').onclick=()=>copy(txtSum,'Resumo executivo copiado');
  $('brPreview').onclick=()=>{document.body.classList.toggle('printview');$('brPreview').setAttribute('aria-pressed',String(document.body.classList.contains('printview')))};
@@ -651,30 +696,32 @@ function mBrief(){
 
 // ---------------- Ransomware Intelligence ----------------
 function mRansom(){
- const off=(modes()['Ransomware.live']||'suspended')==='suspended',a=RA();
+ const off=RW_OFF(),a=RA();
  const rk=D.vulns.filter(v=>v.kev&&/known/i.test(v.ransomware||'')&&inP(v.kev)).sort(prioCmp);
- const advR=D.news.filter(n=>n._src===ADV&&/ransom/i.test(n.title||'')&&inP(n.date));
+ const advR=D.news.filter(n=>ADVS().includes(n._src)&&/ransom/i.test(n.title||'')&&inP(n.date));
  const actR=((C&&C.actors)||[]).filter(x=>/ransom/i.test(x.type));
  const advA=srcAvail(ADV);
  const authorized=`<div class="work">
-  <section class="pane span7">${secH('Vulnerabilidades com uso conhecido em ransomware','CISA KEV · campo “knownRansomwareCampaignUse” · '+esc(perTxt()))}${rk.length?`<ul class="rows">${rk.slice(0,8).map(v=>`<li class="r-row">${cveBtn(v)}${pb(v.prio)}<span class="ell">${esc([v.vendor,v.product].filter(Boolean).join(' '))}</span><span class="muted num">KEV ${fShort(v.kev)}</span></li>`).join('')}</ul>`:'<p class="empty">Nenhum registro do KEV no período com uso conhecido em ransomware.</p>'}</section>
+  <section class="pane span7">${secH('Vulnerabilidades com uso conhecido em ransomware','CISA KEV · campo “knownRansomwareCampaignUse” · '+esc(perTxt()))}${rk.length?`<ul class="rows">${rk.slice(0,8).map(v=>`<li class="r-row">${cveBtn(v)}${pb(v.prio)}<span class="ell">${esc(prodLbl(v))}</span><span class="muted num">KEV ${fShort(v.kev)}</span></li>`).join('')}</ul>`:'<p class="empty">Nenhum registro do KEV no período com uso conhecido em ransomware.</p>'}</section>
   <section class="pane span5">${secH('Avisos oficiais relacionados',srcChip(ADV))}${!advA.ok?`<p class="empty">Sem dados de avisos (${esc(advA.txt)}) — não significa ausência de avisos.</p>`:advR.length?`<ul class="alist">${advR.slice(0,5).map(n=>`<li>${ic('doc',22,'aico')}<div><span class="at">${aExt(n.link,n.title)}</span><span class="ad">${esc(plainDate(n.date))}</span></div><span></span></li>`).join('')}</ul>`:'<p class="empty">Nenhum aviso da CISA com “ransomware” no título no período.</p>'}
    ${secH('Perfis na curadoria')}${actR.length?actR.map(x=>`<button type="button" class="mini-card" data-actor="${esc(x.n)}"><b>${esc(x.n)}</b><span>${esc(x.type)} · ${esc(x.mot||'motivação não documentada')}</span></button>`).join(''):'<p class="empty">Nenhum perfil de ransomware na curadoria.</p>'}</section></div>`;
  const method=`<section class="pane method">${secH('Metodologia')}<ul class="checks"><li>Alegações publicadas por grupos criminosos não são confirmações de incidente.</li><li>Somente agregados por semana ISO, por grupo, país ou setor — sem cruzamento entre dimensões.</li><li>Células com menos de k registros entram em “Outros” ou são omitidas (supressão complementar).</li><li>Nomes de vítimas nunca são coletados para publicação nem exibidos.</li></ul></section>`;
  let body;
  if(off||!a){
   const planned=['Total de vítimas alegadas','Grupos no período','Países afetados','Setores afetados','Alegações relacionadas ao Brasil','Grupos com mais alegações','Distribuição por país','Distribuição por setor','Evolução semanal'];
-  body=suspHero('Dados de ransomware suspensos','O Ransomware.live permanece suspenso até a conclusão da análise de licenciamento (LIC-001). Nenhum dado é coletado, publicado ou redistribuído; por isso não há indicadores nem gráficos de alegações — e nada é apresentado como zero.',`<div class="src-row">${srcChip('Ransomware.live')}<span class="src-chip"><span class="st st-susp">suspensas</span><span>${RSS_SRCS().length} fontes de notícias</span></span></div><div class="planned"><span class="pl-t">Previsto para quando houver dados autorizados:</span>${planned.map(p=>`<span class="pl">${esc(p)}</span>`).join('')}</div>`)+`<h3 class="sec-t">Conteúdo autorizado disponível</h3>`+authorized+method;
+  const atkR=ATK?ATK.groups.filter(g=>(g.sinais||[]).includes('ransomware')):[];
+  body=`<div class="kpis">${kpiS('k-p1','vulns','CVEs com uso em ransomware',rk.length,'CISA KEV · '+esc(perTxt()))}${kpiS('k-adv','doc','Avisos oficiais',advR.length,'com “ransomware” no título')}${kpiS('k-kev','actors','Grupos documentados',atkR.length||'—',ATK?'MITRE ATT&CK · histórico':'catálogo indisponível')}</div>`+authorized+(atkR.length?`<section class="pane">${secH('Grupos e operações de ransomware documentados','MITRE ATT&CK · referência curada, não feed de incidentes')}<ul class="aff atk">${atkR.slice(0,12).map(atkRow).join('')}</ul>${atkR.length>12?`<p class="muted small">+${atkR.length-12} no catálogo (Atores).</p>`:''}${atkLic()}</section>`:'')+`<section class="pane method">${secH('Escopo e metodologia')}<ul class="checks"><li>Mostramos vulnerabilidades com uso conhecido em ransomware (CISA KEV), avisos oficiais e grupos documentados no MITRE ATT&CK.</li><li><b>Recente</b> = vulnerabilidades e avisos do período selecionado (${esc(perTxt())}). <b>Histórico</b> = grupos e operações documentados no ATT&CK, sem indicação de atividade atual.</li><li>Incidente confirmado só entra com divulgação oficial (vítima, regulador ou aviso governamental). Não publicamos contagem de vítimas alegadas: alegação de grupo criminoso não é incidente confirmado.</li><li>Ausência de itens não significa ausência de ataques.</li></ul></section>`;
+  if(!HIDDEN())body=suspHero('Alegações de ransomware indisponíveis','Não há fonte de alegações ativa nesta distribuição; por isso não há indicadores nem gráficos de alegações, e nada é apresentado como zero.',`<div class="planned"><span class="pl-t">Previsto para quando houver dados autorizados:</span>${planned.map(p=>`<span class="pl">${esc(p)}</span>`).join('')}</div>`)+`<h3 class="sec-t">Conteúdo autorizado disponível</h3>`+authorized+method;
  }else{
   const wk=(a.totals||[]).filter(t=>inP(weekStart(t.week))||ageDays(weekStart(t.week))<=F.p+7);
   const tot=wk.reduce((s,t)=>s+t.n,0);const grp=sumBy(aggRows('group')),cty=sumBy(aggRows('country')),sec=sumBy(aggRows('sector'));
   const br=cty.filter(([k])=>/^(BR|Brazil|Brasil)$/i.test(k)).reduce((s,x)=>s+x[1],0);
   const realCount=l=>l.filter(([k])=>!/^Outros$/i.test(k)).length;
-  body=`<div class="kpis">${kpiS('k-p1','lock','Vítimas alegadas',tot,'soma das semanas publicadas')}${kpiS('k-kev','actors','Grupos identificados',realCount(grp),'acima do limiar k='+esc(a.k))}${kpiS('k-adv','brasil','Países',realCount(cty),'acima do limiar')}${kpiS('k-crit','grid','Setores',realCount(sec),'acima do limiar')}${kpiS('k-ok','brasil','Alegações — Brasil',br,'agregado; pode estar em “Outros”')}</div>
+  body=`<div class="kpis">${kpiS('k-p1','ransom','Vítimas alegadas',tot,'soma das semanas publicadas')}${kpiS('k-kev','actors','Grupos identificados',realCount(grp),'acima do limiar k='+esc(a.k))}${kpiS('k-adv','brasil','Países',realCount(cty),'acima do limiar')}${kpiS('k-crit','grid','Setores',realCount(sec),'acima do limiar')}${kpiS('k-ok','brasil','Alegações — Brasil',br,'agregado; pode estar em “Outros”')}</div>
   <div class="work"><section class="pane span4">${secH('Grupos com mais alegações')}${hbarsS(grp.slice(0,8).map(([k,n])=>[k,n]))}</section><section class="pane span4">${secH('Por país')}${hbarsS(cty.slice(0,8))}</section><section class="pane span4">${secH('Por setor')}${hbarsS(sec.slice(0,8))}</section>
   <section class="pane span12">${secH('Evolução semanal','alegações por semana ISO')}${hbarsS(wk.map(t=>[t.week,t.n]).reverse())}<p class="pane-sub">${esc(a.note||'')}${(a.omitted||[]).length?` ${a.omitted.length} recorte(s) omitido(s) por terem menos de k registros.`:''}</p></section></div>`+`<h3 class="sec-t">Conteúdo relacionado</h3>`+authorized+method;
  }
- $('m-ransom').innerHTML=modHead('Ransomware Intelligence','Alegações de grupos de ransomware em agregados anônimos, avisos oficiais e perfis da curadoria.',ic('lock',28))+body;
+ $('m-ransom').innerHTML=modHead('Ransomware Intelligence',HIDDEN()&&(off||!a)?'Vulnerabilidades com uso conhecido em ransomware, avisos oficiais e grupos documentados.':'Alegações de grupos de ransomware em agregados anônimos, avisos oficiais e perfis da curadoria.',ic('ransom',28))+body;
  bindOpen($('m-ransom'));
  $('m-ransom').querySelectorAll('[data-actor]').forEach(b=>b.onclick=()=>{const x=C.actors.find(y=>y.n===b.dataset.actor);if(x)openActor(x,b)});
 }
@@ -698,6 +745,7 @@ function openActor(x,origin){
   psec('Famílias de malware e campanhas',`<p class="muted">Não registradas em campos próprios; ferramentas e campanhas citadas aparecem no histórico acima.</p>`)+
   psec('Indicadores',`<p>${esc(x.ioc||'Informação indisponível.')}</p>`)+
   psec('Recomendações defensivas',rel.length?`<p class="muted">Cenários de hunting com técnica ATT&CK em comum (relação por técnica, não por atribuição):</p><ul class="limits">${rel.map(h=>`<li>${esc(h.t)}</li>`).join('')}</ul>`:'<p class="muted">Nenhum cenário de hunting com técnica em comum.</p>')+
+  (ATK&&ATK.vinculos_curadoria&&ATK.vinculos_curadoria[x.n]?psec('MITRE ATT&CK',`<p>${aExt(ATK.vinculos_curadoria[x.n].url,ATK.vinculos_curadoria[x.n].name+' ('+ATK.vinculos_curadoria[x.n].id+')')}</p><p class="muted small">Vínculo por nome ou alias idêntico; não é atribuição nova.</p>`):'')+
   psec('Referências e proveniência',`<div class="refs">${aExt(x.src,host?'Relatório original — '+host:'Relatório original')}</div><p class="muted">Curadoria manual (docs/curated.json), atualizada em ${fdt(C.updated)}. Revisão individual do perfil não registrada. Estar cadastrado não significa que o ator esteja ativo.</p>`),origin);
 }
 function mActors(){
@@ -716,11 +764,30 @@ function mActors(){
  $('aQ').oninput=e=>{MS.actQ=e.target.value;clearTimeout(mActors.t);mActors.t=setTimeout(()=>{re();const q=$('aQ');q.focus();q.setSelectionRange(q.value.length,q.value.length)},250)};
  [['aCat','actCat'],['aMot','actMot'],['aAttr','actAttr'],['aTtp','actTtp']].forEach(([id,k])=>$(id).onchange=e=>{MS[k]=e.target.value;re();$(id).focus()});
  $('m-actors').querySelectorAll('.acard').forEach(c=>{const x=all.find(y=>y.n===c.dataset.k);const go=()=>openActor(x,c);c.onclick=go;c.onkeydown=e=>{if(e.target===c&&(e.key==='Enter'||e.key===' ')){e.preventDefault();go()}}});
+ actorsAttack();
+}
+// E3 — catálogo MITRE ATT&CK (referência curada, versionada e atribuída)
+const ATK_SIN={brasil:'Brasil / América Latina',bancario:'Setor financeiro',ransomware:'Ransomware',telecom:'Telecomunicações'};
+function actorsAttack(){
+ if(!ATK||!(ATK.groups||[]).length)return;
+ const sel=MS.atkSin||'';const q=(MS.atkQ||'').trim().toLowerCase();
+ const gs=ATK.groups.filter(g=>(!sel||(g.sinais||[]).includes(sel))&&(!q||[g.name,...(g.aliases||[]),g.id,...(g.software||[])].join(' ').toLowerCase().includes(q)));
+ const cnt=k=>ATK.groups.filter(g=>(g.sinais||[]).includes(k)).length;
+ const sec=document.createElement('section');sec.className='pane atk-cat';
+ sec.innerHTML=`${secH('Catálogo MITRE ATT&CK',`${ATK.groups.length} grupos · versão ${esc(ATK.version||'?')} · referência curada, não feed de incidentes`)}
+ <div class="ftools open" role="search"><span class="selectish"><label class="sr-only" for="atkQ">Buscar grupo, alias ou software</label><input id="atkQ" type="search" placeholder="Grupo, alias, G-ID ou software" value="${esc(MS.atkQ||'')}" autocomplete="off">${ic('search',18)}</span>
+ <span class="selectish sm"><label class="sr-only" for="atkSin">Sinal</label><select id="atkSin"><option value="">Todos os grupos</option>${Object.entries(ATK_SIN).map(([k,t])=>`<option value="${k}"${sel===k?' selected':''}>${esc(t)} (${cnt(k)})</option>`).join('')}</select>${ic('chevd',18)}</span></div>
+ <p class="vcount"><b>${gs.length}</b> de ${ATK.groups.length} grupos</p><ul class="aff atk">${gs.slice(0,30).map(atkRow).join('')}</ul>${gs.length>30?`<p class="muted small">Mostrando 30 de ${gs.length}; refine a busca.</p>`:''}
+ <p class="muted small">${esc(ATK.nota||'')} ${esc(ATK.criterio_atualizacao||'')}</p>${atkLic()}`;
+ $('m-actors').appendChild(sec);
+ const re=()=>{saveMS();mActors();bindFt()};
+ $('atkSin').onchange=e=>{MS.atkSin=e.target.value;re();$('atkSin').focus()};
+ $('atkQ').oninput=e=>{MS.atkQ=e.target.value;clearTimeout(actorsAttack.t);actorsAttack.t=setTimeout(()=>{re();const i=$('atkQ');i.focus();i.setSelectionRange(i.value.length,i.value.length)},250)};
 }
 
 // ---------------- IOC Intelligence ----------------
 const IOC_TYPE_PT=t=>({'ip:port':'IPv4:porta',ipv4:'IPv4',ipv6:'IPv6',domain:'Domínio',url:'URL',md5_hash:'MD5',md5:'MD5',sha1_hash:'SHA-1',sha1:'SHA-1',sha256_hash:'SHA-256',sha256:'SHA-256'}[String(t||'').toLowerCase()]||String(t||'N/D'));
-function iocRows(){const off=groupSuspended(IOC_SRCS);if(off)return [];const q=MS.iocQ.trim().toLowerCase();
+function iocRows(){const off=groupSuspended(IOC_SRCS());if(off)return [];const q=MS.iocQ.trim().toLowerCase();
  const r=D.iocs.filter(o=>inP(o.first||o.last)&&(!MS.iocT||IOC_TYPE_PT(o.t)===MS.iocT)&&(!MS.iocSrc||o.src===MS.iocSrc)&&(!MS.iocFam||o.fam===MS.iocFam)&&(!q||[o.v,defang(o.v,o.t),o.fam,o.src,o.ctx].join(' ').toLowerCase().includes(q)));
  const k=MS.iocSort.k,d=MS.iocSort.d;return r.sort((a,b)=>String(a[k]||'').localeCompare(String(b[k]||''))*d)}
 const IOC_COLS=[['Indicador (defanged)',o=>defang(o.v,o.t)],['Tipo',o=>IOC_TYPE_PT(o.t)],['Fonte',o=>o.src||''],['Primeira observação',o=>o.first||''],['Última observação',o=>o.last||''],['Família',o=>o.fam||''],['Estado',()=>'não informado pela fonte'],['Confiança',o=>o.conf||'N/D']];
@@ -735,11 +802,12 @@ function openIoc(o,origin){
  $('iocCopy').onclick=()=>copy(defang(o.v,o.t),'Indicador copiado (defanged)');
 }
 function mIocs(){
- const off=groupSuspended(IOC_SRCS);
+ const off=groupSuspended(IOC_SRCS());
  const head=modHead('IOC Intelligence','Consulta defensiva de indicadores de comprometimento. Valores sempre neutralizados (defanged), sem links e sem consultas externas.',ic('iocs',28));
  const safety=`<section class="pane method">${secH('Como esta central trata indicadores')}<ul class="checks"><li>Indicadores exibidos e copiados em formato neutralizado (defanged); URLs maliciosas nunca viram links.</li><li>A pesquisa é local, no navegador; nada do que você digita é enviado para fora.</li><li>Indicadores históricos não comprovam atividade atual; não recomendamos bloqueio automático de infraestrutura compartilhada.</li><li>Exportação CSV com proteção contra fórmulas e valores neutralizados.</li></ul></section>`;
  if(off){
-  $('m-iocs').innerHTML=head+suspHero('Fontes de IOCs suspensas','As fontes de indicadores configuradas (abuse.ch ThreatFox, URLhaus e MalwareBazaar) estão suspensas até a verificação de licenciamento (LIC-001/LIC-002). Nenhum indicador é coletado ou publicado, por isso não há totais nem tabela.',`<div class="src-row">${IOC_SRCS.map(srcChip).join('')}</div><div class="planned"><span class="pl-t">Tipos previstos pelas fontes configuradas:</span>${['IPv4:porta','Domínio','URL','MD5','SHA-1','SHA-256'].map(p=>`<span class="pl">${esc(p)}</span>`).join('')}</div>`)+`<div class="work">${safety.replace('pane method','pane method span12')}</div>`;return}
+  if(HIDDEN()){$('m-iocs').innerHTML=head+`<section class="pane">${secH('Escopo atual')}<p>Este módulo está temporariamente fora do menu: ainda não há fonte de indicadores com uso público autorizado. Quando houver, os indicadores aparecerão aqui neutralizados (defanged), com origem e data.</p></section><div class="work">${safety.replace('pane method','pane method span12')}</div>`;return}
+  $('m-iocs').innerHTML=head+suspHero('Indicadores temporariamente indisponíveis','Não há fonte de indicadores ativa nesta distribuição; por isso não há totais nem tabela, e nada é apresentado como zero.')+`<div class="work">${safety.replace('pane method','pane method span12')}</div>`;return}
  const rows=iocRows(),allp=D.iocs.filter(o=>inP(o.first||o.last));const g=nowGen();
  const types=[...new Set(D.iocs.map(o=>IOC_TYPE_PT(o.t)))].sort(),srcs=[...new Set(D.iocs.map(o=>o.src).filter(Boolean))].sort(),fams=[...new Set(D.iocs.map(o=>o.fam).filter(x=>x&&x!=='N/D'))].sort();
  const th=(k,label)=>`<th scope="col" aria-sort="${MS.iocSort.k===k?(MS.iocSort.d>0?'ascending':'descending'):'none'}"><button type="button" data-isort="${k}">${esc(label)}<span class="sorti" aria-hidden="true">${MS.iocSort.k===k?(MS.iocSort.d>0?'▲':'▼'):'↕'}</span></button></th>`;
@@ -764,13 +832,45 @@ function brItems(){
  ((C&&C.hunting)||[]).filter(h=>/\bBB\b|brasil/i.test(h.t)).forEach(h=>out.push({t:h.t,kind:'Cenário de hunting (curadoria)',cls:'Ameaça potencialmente relevante ao Brasil',why:'Cenário voltado a um serviço bancário brasileiro citado na curadoria; relevância, sem confirmação de alvo no seu ambiente.',hunt:h}));
  if(!groupSuspended(RSS_SRCS()))D.news.filter(n=>n.br&&inP(n.date)).forEach(n=>out.push({t:n.title,kind:'Notícia ('+(n.feed||'')+')',cls:'Origem brasileira da informação',why:'Sinal de relevância (heurística do coletor: termos ou fonte nacional); não comprova ataque ao Brasil.',news:n}));
  return out}
+// E3 — Lente Brasil & Telecom: só indicadores com dado; critério publicado; sem cartões previstos nem cadeados
+const TEL_ORD=['CPE / roteador de acesso','Borda / VPN / firewall','Núcleo / equipamento de operadora','DNS / BGP / roteamento','OSS / BSS / gestão de rede'];
+function mBrasilLente(){
+ const vs=D.vulns.filter(v=>inP(v.kev||v.pub));const tel=vs.filter(v=>(v.lente||{}).telecom).sort(prioCmp);const brv=vs.filter(v=>(v.lente||{}).brasil).sort(prioCmp);
+ const nbr=D.news.filter(n=>(n.lente||{}).brasil&&inP(n.date)),ntel=D.news.filter(n=>(n.lente||{}).telecom&&inP(n.date));
+ const gBr=ATK?ATK.groups.filter(g=>(g.sinais||[]).includes('brasil')):[],gTel=ATK?ATK.groups.filter(g=>(g.sinais||[]).includes('telecom')):[],fam=ATK?ATK.br_banking_families||[]:[];
+ const items=brItems();const byCat=TEL_ORD.map(c=>[c.split(' / ')[0],tel.filter(v=>v.lente.telecom.includes(c)).length]).filter(x=>x[1]);
+ const kp=[kpiS('k-p1','vulns','Telecom e rede',tel.length,'CVEs em tecnologias de operadora/borda · '+esc(perTxt())),kpiS('k-kev','check','Exploradas (KEV)',tel.filter(v=>v.kev).length,'entre as de telecom e rede'),
+  brv.length?kpiS('k-adv','brasil','Base instalada no Brasil',brv.length,'fornecedor com presença relevante'):'',ATK?kpiS('k-crit','actors','Grupos com atuação no Brasil',gBr.length,'documentados no MITRE ATT&CK'):'',fam.length?kpiS('k-ok','iocs','Trojans bancários (BR)',fam.length,'famílias documentadas'):''].filter(Boolean);
+ const vrow=v=>`<li class="r-row">${cveBtn(v)}${pb(v.prio)}<span class="ell">${esc(prodLbl(v))}</span><span class="muted small">${v.kev?'KEV · ':''}${esc((v.lente.telecom||[]).map(t=>t.split(' / ')[0]).join(' · '))}</span></li>`;
+ $('m-brasil').innerHTML=`<div class="br-band">${BR_SVG}<div><p class="mh-k">Lente Brasil & Telecom</p><h2 class="br-h">Relevância para o Brasil e para operadoras</h2><p class="mh-l">Classificação IntelSecOps sobre dado aberto, com critério publicado. É uma lente, não um feed: não indica que o seu ambiente esteja afetado.</p></div></div>
+ <div class="kpis">${kp.join('')}</div>
+ <div class="work"><section class="pane span8">${secH('Vulnerabilidades em tecnologias de telecom e rede','casamento por fabricante, produto e CPE — nunca por texto livre')}${tel.length?`<ul class="rows">${tel.slice(0,12).map(vrow).join('')}</ul>${tel.length>12?`<p class="muted small">+${tel.length-12} no período (filtre em Vulnerabilidades).</p>`:''}`:'<p class="empty">Nenhuma vulnerabilidade classificada como telecom/rede no período.</p>'}</section>
+ <section class="pane span4">${secH('Por categoria técnica')}${byCat.length?hbarsS(byCat):'<p class="empty">Sem itens no período.</p>'}<p class="ab-note">Categorias: CPE/roteador de acesso (TR-069/CWMP, ONT), borda/VPN/firewall, núcleo de operadora (IMS/EPC/5G core, SS7/Diameter/GTP), DNS/BGP e OSS/BSS. Obrigações de segurança das prestadoras: Anatel, Resolução 740/2020.</p></section>
+ ${brv.length?`<section class="pane span12">${secH('Fornecedores com base instalada relevante no Brasil','dois sinais independentes, um deles específico do Brasil')}<ul class="rows">${brv.slice(0,10).map(vrow).join('')}</ul></section>`:''}
+ ${fam.length?`<section class="pane span6">${secH('Trojans bancários com alvo no Brasil','MITRE ATT&CK · famílias documentadas ≠ prevalência atual')}<ul class="aff atk">${fam.map(f=>`<li><b>${aExt(f.url,f.name)}</b> <span class="muted">${esc(f.id||'')}</span>${(f.aliases||[]).length?` <span class="muted small">aka ${esc(f.aliases.join(', '))}</span>`:''}<br><span class="small">${esc(f.resumo_attack||'')}</span></li>`).join('')}</ul>${atkLic()}</section>`:''}
+ ${gBr.length?`<section class="pane span6">${secH('Grupos com atuação documentada no Brasil ou na América Latina','MITRE ATT&CK · menção no texto do próprio catálogo')}<ul class="aff atk">${gBr.map(atkRow).join('')}</ul></section>`:''}
+ ${gTel.length?`<section class="pane span12">${secH('Grupos com alvo documentado em telecomunicações','MITRE ATT&CK')}<p class="small">${gTel.map(g=>aExt(g.url,g.name)).join(' · ')}</p></section>`:''}
+ ${nbr.length||ntel.length?`<section class="pane span12">${secH('Avisos com relevância nacional ou de telecom','título e link da fonte')}<ul class="alist">${[...nbr,...ntel.filter(n=>!nbr.includes(n))].slice(0,8).map(n=>`<li>${ic('doc',22,'aico')}<div><span class="at">${aExt(n.link,n.title)}</span><span class="ad">${esc(n.feed||n._src||'')} · ${esc(plainDate(n.date))}</span></div><span></span></li>`).join('')}</ul></section>`:''}
+ ${items.length?`<section class="pane span12">${secH('Curadoria manual com relação ao Brasil',`${items.length} item(ns)`)}<ul class="br-items">${items.map((x,i)=>`<li><div class="bi-top"><span class="tagx tag-cls">${esc(x.cls)}</span><span class="muted">${esc(x.kind)}</span></div><b>${x.news?aExt(x.news.link,x.t):esc(x.t)}</b></li>`).join('')}</ul></section>`:''}
+ <section class="pane span12">${secH('Tipos de relação com o Brasil e com telecom','cada item recebe um único tipo; nenhum equivale a ataque confirmado')}<table class="vt rel-t"><thead><tr><th scope="col">Tipo</th><th scope="col">Base</th><th scope="col">Itens</th></tr></thead><tbody>
+ <tr><td>Ameaça com atuação documentada no Brasil</td><td>MITRE ATT&CK (menção no próprio catálogo)</td><td class="num">${gBr.length}</td></tr>
+ <tr><td>Associação histórica (famílias bancárias)</td><td>MITRE ATT&CK</td><td class="num">${fam.length}</td></tr>
+ <tr><td>Vulnerabilidade potencialmente relevante para telecom</td><td>produto de telecom/borda + exploração confirmada ou CVSS ≥ 7</td><td class="num">${tel.filter(v=>/potencialmente/.test(v.lente.relacao||'')).length}</td></tr>
+ <tr><td>Produto utilizado no setor de telecomunicações</td><td>demais itens da categoria técnica</td><td class="num">${tel.filter(v=>!/potencialmente/.test(v.lente.relacao||'')).length}</td></tr>
+ <tr><td>Campanha direcionada ao Brasil</td><td>aviso oficial nacional que cita o Brasil</td><td class="num">${nbr.filter(n=>/campanha/.test(n.lente.relacao||'')).length}</td></tr>
+ <tr><td>Incidente confirmado no Brasil</td><td>somente divulgação oficial (vítima, regulador, governo)</td><td class="num">${0}</td></tr></tbody></table>
+ <p class="ab-note">Uma vulnerabilidade em equipamento de rede indica exposição potencial do setor; não representa ataque contra uma operadora brasileira.</p></section>
+ <section class="pane span12 method">${secH('Critério de classificação (publicado)')}<ul class="checks"><li><b>Telecom:</b> categoria técnica identificada nos campos fabricante, produto, pacote ou CPE.</li><li><b>Brasil:</b> pontuação ≥ 3 com dois sinais independentes (fornecedor com base instalada relevante no país; setor regulado; exploração confirmada); fonte nacional oficial vale 2.</li><li>Lista de termos ambíguos excluída; atribuição a ator sempre com revisão humana.</li><li>Ainda sem fonte pública autorizada: comunicados oficiais nacionais, estatísticas de phishing e vazamentos. Esses indicadores não aparecem até haver dado.</li></ul><p class="muted small">Versão do critério: ${esc(((tel[0]||brv[0]||{}).lente||{}).versao||'lente-2026-12-22')}.</p></section></div>`;
+ bindOpen($('m-brasil'));
+}
 function mBrasil(){
- const items=brItems(),newsOff=groupSuspended(RSS_SRCS()),rwOff=(modes()['Ransomware.live']||'suspended')==='suspended';
- const ind=[['Alertas relacionados ao Brasil',newsOff?'fontes suspensas':D.news.filter(n=>n.br&&inP(n.date)).length],['Comunicados oficiais nacionais','CERT.br e CTIR Gov suspensos'],['Ransomware relacionado ao Brasil',rwOff?'fonte suspensa':'ver Ransomware'],['Phishing',newsOff?'fontes suspensas':D.news.filter(n=>n.br&&(n.cats||[]).includes('Phishing')).length],['Trojans bancários',newsOff?'fontes suspensas':D.news.filter(n=>n.br&&(n.cats||[]).includes('Trojan bancário')).length],['Vazamentos reportados',newsOff?'fontes suspensas':D.news.filter(n=>n.br&&(n.cats||[]).includes('Vazamento')).length],['Setor financeiro',newsOff?'fontes suspensas':'—'],['Setor público',newsOff?'fontes suspensas':'—'],['Telecomunicações',newsOff?'fontes suspensas':D.news.filter(n=>n.br&&n.telecom).length],['Infraestrutura crítica',newsOff?'fontes suspensas':'—']];
+ if(HIDDEN()||L6)return mBrasilLente();
+ const items=brItems(),newsOff=groupSuspended(RSS_SRCS()),rwOff=RW_OFF();
+ const ind=[['Alertas relacionados ao Brasil',newsOff?'sem fonte ativa':D.news.filter(n=>n.br&&inP(n.date)).length],['Comunicados oficiais nacionais','sem fonte ativa'],['Ransomware relacionado ao Brasil',rwOff?'sem fonte ativa':'ver Ransomware'],['Phishing',newsOff?'sem fonte ativa':D.news.filter(n=>n.br&&(n.cats||[]).includes('Phishing')).length],['Trojans bancários',newsOff?'sem fonte ativa':D.news.filter(n=>n.br&&(n.cats||[]).includes('Trojan bancário')).length],['Vazamentos reportados',newsOff?'sem fonte ativa':D.news.filter(n=>n.br&&(n.cats||[]).includes('Vazamento')).length],['Setor financeiro',newsOff?'sem fonte ativa':'—'],['Setor público',newsOff?'sem fonte ativa':'—'],['Telecomunicações',newsOff?'sem fonte ativa':D.news.filter(n=>n.br&&n.telecom).length],['Infraestrutura crítica',newsOff?'sem fonte ativa':'—']];
  const sectors=['Governo','Telecomunicações','Instituições financeiras','Saúde','Educação','Energia','Transportes','Tecnologia','Infraestrutura crítica'];
- const future=[['CERT.br','configurada, suspensa (licenciamento)'],['CTIR Gov','configurada, suspensa (licenciamento)'],['CAIS/RNP','planejada, não ativa'],['ANPD','planejada, não ativa'],['Banco Central','planejada, não ativa'],['Comunicados oficiais de fabricantes','planejada, não ativa'],['MISP do CERT.br','avaliação futura, condicionada a participação, autorização e regras de compartilhamento']];
+ const future=[['Comunicados oficiais nacionais','planejada, não ativa'],['Comunicados oficiais de fabricantes','planejada, não ativa']];
  $('m-brasil').innerHTML=`<div class="br-band">${BR_SVG}<div><p class="mh-k">Brazil Cyber Threat Monitor</p><h2 class="br-h">Cenário de ameaças para o Brasil</h2><p class="mh-l">Relevância para organizações brasileiras com classificação metodológica explícita. Sem mapas em tempo real e sem associações inventadas.</p></div><span class="flag f-partial">${ic('warn',14)}Cobertura nacional limitada</span></div>
- <div class="work"><section class="pane span8">${secH('Indicadores previstos','estado real de cada indicador; nada é apresentado como zero sem fonte')}<div class="ind-grid">${ind.map(([k,v])=>`<div class="ind ${typeof v==='number'?'on':'off'}"><span class="ind-k">${esc(k)}</span><span class="ind-v">${typeof v==='number'?esc(v):`${ic('lock',14)}${esc(v)}`}</span></div>`).join('')}</div></section>
+ <div class="work"><section class="pane span8">${secH('Indicadores previstos','estado real de cada indicador; nada é apresentado como zero sem fonte')}<div class="ind-grid">${ind.map(([k,v])=>`<div class="ind ${typeof v==='number'?'on':'off'}"><span class="ind-k">${esc(k)}</span><span class="ind-v">${typeof v==='number'?esc(v):`${esc(v)}`}</span></div>`).join('')}</div></section>
  <section class="pane span4">${secH('Classificação regional')}<ol class="cls-list">${BR_CLASSES.map(([k,d])=>`<li><b>${esc(k)}</b><span>${esc(d)}</span></li>`).join('')}</ol><p class="ab-note">Idioma português, domínio .br ou fonte nacional são sinais de relevância e não comprovam, sozinhos, um ataque direcionado ao Brasil.</p></section>
  <section class="pane span12">${secH('Itens com relação ao Brasil',`${items.length} item(ns) · curadoria manual${newsOff?'':' e notícias'}`)}${items.length?`<ul class="br-items">${items.map((x,i)=>`<li><div class="bi-top"><span class="tagx tag-cls">${esc(x.cls)}</span><span class="muted">${esc(x.kind)}</span></div><b>${x.news?aExt(x.news.link,x.t):esc(x.t)}</b><p class="bi-why"><span>Motivo da classificação:</span> ${esc(x.why)}</p>${x.actor?`<button type="button" class="linkish" data-bra="${i}">Abrir perfil</button>`:''}${x.hunt?`<a class="linkish" href="#hunt">Ver no Threat Hunting</a>`:''}</li>`).join('')}</ul>`:'<p class="empty">Nenhum item com relação documentada ao Brasil nos dados autorizados.</p>'}</section>
  <section class="pane span6">${secH('Setores de interesse','monitoramento por setor depende das fontes nacionais')}<div class="sec-grid">${sectors.map(s=>`<span class="sec-chip">${esc(s)}<small>sem dados autorizados</small></span>`).join('')}</div></section>
@@ -779,9 +879,11 @@ function mBrasil(){
 }
 
 // ---------------- Technology Watchlist ----------------
-const W_EXTRA=['Microsoft Sentinel','Elastic'];   // acrescentados só no navegador; a watchlist global do coletor não muda
-const W_DEFAULT=()=>{const g=[...(D.config?.watchlist||[])];W_EXTRA.forEach(x=>{if(!g.some(y=>y.toLowerCase()===x.toLowerCase()))g.push(x)});return g};
-const W_META={'Microsoft 365':['Microsoft','SaaS e colaboração'],'Microsoft Defender XDR':['Microsoft','Segurança'],'Microsoft Sentinel':['Microsoft','Segurança'],'Microsoft Entra ID':['Microsoft','Identidade'],'Microsoft Exchange':['Microsoft','E-mail'],'SharePoint':['Microsoft','SaaS e colaboração'],'Microsoft Intune':['Microsoft','Gestão de endpoints'],'Intune':['Microsoft','Gestão de endpoints'],'Fortinet':['Fortinet','Rede e perímetro'],'Cisco':['Cisco','Rede e perímetro'],'Palo Alto':['Palo Alto Networks','Rede e perímetro'],'Check Point':['Check Point','Rede e perímetro'],'Trend Micro':['Trend Micro','Segurança'],'Kaspersky':['Kaspersky','Segurança'],'Trellix':['Trellix','Segurança'],'VMware':['Broadcom (VMware)','Virtualização'],'Kubernetes':['CNCF','Contêineres'],'Rancher':['SUSE','Contêineres'],'Linux':['Linux','Sistema operacional'],'Windows Server':['Microsoft','Sistema operacional'],'Wazuh':['Wazuh','Segurança'],'Elastic':['Elastic','Segurança e observabilidade']};
+const W_GENERIC=['Fortinet FortiOS','Palo Alto PAN-OS','Cisco IOS XE','Ivanti Connect Secure','Citrix NetScaler','VMware vCenter','Microsoft Exchange','Microsoft Windows','Atlassian Confluence','Apache'];
+const W_DEFAULT=()=>[...(D.config?.watchlist||W_GENERIC)];
+// Metadados públicos e genéricos (fabricante, categoria) só da watchlist genérica de exemplo. Termos que o
+// visitante acrescenta no navegador ficam "não classificados"; nada da infraestrutura de nenhum cliente é distribuído.
+const W_META={'Fortinet FortiOS':['Fortinet','Rede e perímetro'],'Fortinet':['Fortinet','Rede e perímetro'],'Palo Alto PAN-OS':['Palo Alto Networks','Rede e perímetro'],'PAN-OS':['Palo Alto Networks','Rede e perímetro'],'Cisco IOS XE':['Cisco','Rede e perímetro'],'Cisco':['Cisco','Rede e perímetro'],'Ivanti Connect Secure':['Ivanti','Acesso remoto'],'Ivanti':['Ivanti','Acesso remoto'],'Citrix NetScaler':['Cloud Software Group (Citrix)','Acesso remoto'],'NetScaler':['Cloud Software Group (Citrix)','Acesso remoto'],'VMware vCenter':['Broadcom (VMware)','Virtualização'],'VMware':['Broadcom (VMware)','Virtualização'],'Microsoft Exchange':['Microsoft','E-mail'],'Exchange':['Microsoft','E-mail'],'Microsoft Windows':['Microsoft','Sistema operacional'],'Windows':['Microsoft','Sistema operacional'],'Atlassian Confluence':['Atlassian','Colaboração'],'Linux':['Linux','Sistema operacional'],'Apache':['Apache Software Foundation','Servidores e aplicações']};
 const wMeta=t=>W_META[t]||['não classificado','não classificada'];
 function wStats(t){const hv=D.vulns.filter(v=>vHit(v,t)&&inP(v.kev||v.pub));const pc={P1:0,P2:0,P3:0,P4:0};hv.forEach(v=>pc[v.prio]=(pc[v.prio]||0)+1);
  return {hv,pc,kev:hv.filter(v=>v.kev).length,last:hv.map(v=>v.pub).filter(Boolean).sort().pop()||null}}
@@ -816,7 +918,7 @@ function mWatch(){
 }
 
 // ---------------- Threat Hunting Center ----------------
-// HUNT-003: validação individual por consulta. Formato novo: h.queries[]; formato legado (h.q + h.tested)
+// validação individual por consulta. Formato novo: h.queries[]; formato legado (h.q + h.tested)
 // continua legível, mas o indicador legado de cenário nunca valida uma consulta.
 const HQ_LBL={experimental:'Experimental',em_revisao:'Em revisão',validada_laboratorio:'Validada em laboratório',validada_ambiente_autorizado:'Validada em ambiente autorizado',revisao_pendente:'Revisão pendente',descontinuada:'Descontinuada'};
 const HQ_ORDER=['experimental','em_revisao','revisao_pendente','validada_laboratorio','validada_ambiente_autorizado','descontinuada'];
@@ -824,7 +926,7 @@ const HQ_CLS={experimental:'tag-kevr',em_revisao:'tag-en',revisao_pendente:'tag-
 const HQ_OK=new Set(['validada_laboratorio','validada_ambiente_autorizado']);
 const HQ_ENV={laboratorio:'Laboratório',ambiente_autorizado:'Ambiente autorizado'};
 const H_NOPLAT='Plataforma não especificada';
-const H_ORDER=['Microsoft Defender XDR','Microsoft Sentinel','Wazuh','Elastic','Microsoft Exchange (PowerShell)','Cisco ASA (CLI)','VMware ESXi (shell)',H_NOPLAT];
+const hPlatCmp=(a,b)=>(a===H_NOPLAT)-(b===H_NOPLAT)||String(a).localeCompare(String(b),'pt-BR');   // ordem vem das próprias consultas; sem lista fixa de ferramentas
 const H_LEG_PLAT=lbl=>{const l=String(lbl);const out=[];if(/defender/i.test(l))out.push('Microsoft Defender XDR');if(/sentinel/i.test(l))out.push('Microsoft Sentinel');if(/wazuh/i.test(l))out.push('Wazuh');if(/elastic/i.test(l))out.push('Elastic');if(/powershell/i.test(l))out.push('Microsoft Exchange (PowerShell)');if(/\bASA\b/.test(l))out.push('Cisco ASA (CLI)');if(/ESXi/i.test(l))out.push('VMware ESXi (shell)');return out.length?out:[null]};
 const NUL=v=>v===undefined||v===null||v===''?null:v;
 function hNorm(h,i){
@@ -846,7 +948,7 @@ function qState(q,now){
  return {st,why:''};
 }
 const hPlatOf=q=>q.platform||H_NOPLAT;
-const hPlats=h=>[...new Set(h.queries.map(hPlatOf))].sort((a,b)=>H_ORDER.indexOf(a)-H_ORDER.indexOf(b));
+const hPlats=h=>[...new Set(h.queries.map(hPlatOf))].sort(hPlatCmp);
 const hTtps=h=>String(h.ttp||'').split(/,\s*/).map(s=>s.trim()).filter(Boolean);
 const hQs=h=>h.queries.filter(q=>!MS.hPlat||hPlatOf(q)===MS.hPlat);
 function hSummary(h){const qs=h.queries,sts=qs.map(q=>qState(q).st),ok=sts.filter(x=>HQ_OK.has(x)).length,pend=sts.includes('revisao_pendente');return {ok,n:qs.length,txt:!ok?(pend?`Revisão pendente: 0 de ${qs.length} validadas`:'Experimental'):ok===qs.length?'Validadas':`Parcial: ${ok} de ${qs.length} validadas`,cls:!ok?(pend?'tag-pend':'tag-kevr'):ok===qs.length?'tag-ok':'tag-en'}}
@@ -881,7 +983,7 @@ function openHunt(h,origin){
 }
 function mHunt(){
  const all=hAll();if(!all.length){$('m-hunt').innerHTML=modHead('Threat Hunting Center','Biblioteca de investigações defensivas.',ic('hunt',28))+'<p class="empty">Curadoria de hunting indisponível.</p>';return}
- const list=hFiltered();const plats=[...new Set(all.flatMap(hPlats))].sort((a,b)=>H_ORDER.indexOf(a)-H_ORDER.indexOf(b));const ttps=countBy(all,hTtps).map(t=>t[0]).sort();
+ const list=hFiltered();const plats=[...new Set(all.flatMap(hPlats))].sort(hPlatCmp);const ttps=countBy(all,hTtps).map(t=>t[0]).sort();
  const qs=all.flatMap(h=>h.queries),stc={};qs.forEach(q=>{const s=qState(q).st;stc[s]=(stc[s]||0)+1});
  const nv=(stc.validada_laboratorio||0)+(stc.validada_ambiente_autorizado||0),nexp=stc.experimental||0,other=qs.length-nv-nexp;
  const valOpts=HQ_ORDER.map(k=>HQ_LBL[k]);
@@ -895,42 +997,46 @@ function mHunt(){
 }
 
 // ---------------- Status das fontes ----------------
-const SRC_CAT=n=>['CISA KEV','NIST NVD','FIRST EPSS'].includes(n)?'Vulnerabilidades':n==='CISA Advisories'||n==='CERT.br'||n==='CTIR Gov'?'Avisos oficiais':IOC_SRCS.includes(n)?'Indicadores (IOCs)':n==='Ransomware.live'?'Ransomware':n==='AlienVault OTX'?'Inteligência de ameaças':'Notícias e pesquisa';
-const SRC_INT=(n,s)=>{const u=String(s.url||'');return /\.json(\?|$)/i.test(u)?'Arquivo JSON':/api\.|\/api\/|rest\//i.test(u)?'API':/rss|feed|\.xml|atom/i.test(u)?'Feed RSS/XML':IOC_SRCS.includes(n)||n==='AlienVault OTX'?'API':'Página web'};
+const SRC_CAT=n=>['CISA KEV','NIST NVD','FIRST EPSS'].includes(n)?'Vulnerabilidades':/aviso oficial|nacional/i.test(((D.sources[n]||{}).category||''))?'Avisos oficiais':IOC_SRCS().includes(n)?'Indicadores (IOCs)':/ransomware/i.test(((D.sources[n]||{}).category||''))?'Ransomware':'Notícias e pesquisa';
+const SRC_INT=(n,s)=>{const u=String(s.url||'');return /\.json(\?|$)/i.test(u)?'Arquivo JSON':/api\.|\/api\/|rest\//i.test(u)?'API':/rss|feed|\.xml|atom/i.test(u)?'Feed RSS/XML':IOC_SRCS().includes(n)?'API':'Página web'};
 const SRC_COV=n=>{const c=D.config||{};return n==='CISA KEV'?`entradas dos últimos ${c.kev_days||30} dias (catálogo completo lido)`:n==='NIST NVD'?`${nvdCov(false)} + enriquecimento dos registros do KEV`:n==='FIRST EPSS'?'pontuação do dia para os CVEs coletados':n==='CISA Advisories'?`avisos dos últimos ${c.news_days||7} dias`:'—'};
-const SRC_STATE_TXT={LIVE:'Consultada com sucesso',EMPTY:'Consultada, sem registros',DEGRADED:'Qualidade parcial',STALE:'Desatualizada',UNAVAILABLE:'Indisponível',SUSPENDED:'Suspensa (licenciamento)'};
-const authTxt=(n,s)=>s.auth_label||({full:'autorizada (completa)',links_only:'autorizada (só título e link)',aggregate:'autorizada (só agregados)',suspended:'suspensa por política'}[modes()[n]||s.mode]||'não informada');
+const SRC_STATE_TXT={LIVE:'Consultada com sucesso',EMPTY:'Consultada, sem registros',DEGRADED:'Qualidade parcial',STALE:'Desatualizada',UNAVAILABLE:'Indisponível',SUSPENDED:'Fora de operação'};
+const authTxt=(n,s)=>s.auth_label||({full:'autorizada (completa)',links_only:'autorizada (só título e link)',aggregate:'autorizada (só agregados)',suspended:'fora de operação'}[modes()[n]||s.mode]||'não informada');
 function srcRows(){return Object.entries(D.sources).map(([n,s])=>{const [t,c,e]=stOf(n);const fail=e==='UNAVAILABLE'&&s.error;const notRun=e==='UNAVAILABLE'&&!s.error;
- const kind=e==='SUSPENDED'?'Suspensa por política de licenciamento':fail?'Falha na coleta':notRun?(/aguardando/i.test(s.reason||'')?'Coleta ainda não ocorreu':'Sem dados disponíveis'):e==='EMPTY'?'Resposta válida, sem registros elegíveis (não é ausência de ameaças)':e==='DEGRADED'?'Resposta válida com qualidade parcial':e==='STALE'?'Desatualizada (última coleta válida antiga)':'Consultada com sucesso';
+ const kind=e==='SUSPENDED'?'Fora de operação':fail?'Falha na coleta':notRun?(/aguardando/i.test(s.reason||'')?'Coleta ainda não ocorreu':'Sem dados disponíveis'):e==='EMPTY'?'Resposta válida, sem registros elegíveis (não é ausência de ameaças)':e==='DEGRADED'?'Resposta válida com qualidade parcial':e==='STALE'?'Desatualizada (última coleta válida antiga)':'Consultada com sucesso';
  const grp=e==='SUSPENDED'?3:e==='UNAVAILABLE'?0:e==='STALE'?1:e==='DEGRADED'?1.5:2;
- return {n,s,t,c,e,kind,grp,cat:SRC_CAT(n),int:SRC_INT(n,s),cov:SRC_COV(n),why:e==='SUSPENDED'?((D.public_policy&&D.public_policy.suspended_note)||s.reason||'Licenciamento em verificação.'):redact(s.error||s.reason||'')}}).filter(r=>!MS.srcCat||r.cat===MS.srcCat).sort((a,b)=>a.grp-b.grp||a.n.localeCompare(b.n))}
+ return {n,s,t,c,e,kind,grp,cat:SRC_CAT(n),int:SRC_INT(n,s),cov:SRC_COV(n),why:e==='SUSPENDED'?(s.reason||'Fora de operação.'):redact(s.error||s.reason||'')}}).filter(r=>!MS.srcCat||r.cat===MS.srcCat).sort((a,b)=>a.grp-b.grp||a.n.localeCompare(b.n))}
 function mSources(){
  const rows=srcRows(),allR=Object.keys(D.sources).length;const by=e=>rows.filter(r=>r.e===e).length;const enabled=rows.filter(r=>r.e!=='SUSPENDED').length;
- const ev=D.run&&D.run.event;const trig=ev==='schedule'?'agendado':ev==='workflow_dispatch'?'manual':ev||'não registrado';
+ const trig=trigTxt(D.run)||'não registrado';
  const cats=[...new Set(Object.keys(D.sources).map(SRC_CAT))].sort();
  const stDist=[['Em dia / sem registros',by('LIVE')+by('EMPTY')],['Desatualizadas',by('STALE')],['Indisponíveis',by('UNAVAILABLE')],['Suspensas',by('SUSPENDED')]].concat(by('DEGRADED')?[['Qualidade parcial',by('DEGRADED')]]:[]);
  const counts=rows.filter(r=>r.s.fetched_at&&r.e!=='SUSPENDED').map(r=>[r.n,r.s.count??0]);
- const groups=[[0,'Falhas e indisponibilidades'],[1,'Desatualizadas'],[1.5,'Qualidade parcial'],[2,'Em dia'],[3,'Suspensas por licenciamento']];
+ const groups=[[0,'Falhas e indisponibilidades'],[1,'Desatualizadas'],[1.5,'Qualidade parcial'],[2,'Em dia'],[3,'Fora de operação']];
  const tm=timesOf();
- const trow=r=>`<tr class="row" tabindex="0" data-k="src-${esc(r.n)}"><td><b>${esc(r.n)}</b><span class="m-only3 muted">${esc(r.cat)}</span></td><td>${esc(r.cat)}</td><td>${esc(r.int)}</td><td><span class="st ${r.c}">${esc(SRC_STATE_TXT[r.e]||r.t)}</span><span class="st-kind">${esc(r.kind)}</span><span class="st-kind st-auth">Autorização: ${esc(authTxt(r.n,r.s))}</span></td><td class="num">${r.s.fetched_at||r.e==='EMPTY'?esc(r.s.count??0):'—'}</td><td class="c-date">${r.s.fetched_at?fdt(r.s.fetched_at):'—'}${r.s.last_attempt&&r.s.last_attempt!==r.s.fetched_at?`<span class="st-kind">tentativa: ${fdt(r.s.last_attempt)}</span>`:''}</td><td>${esc(ageTxt(r.s.fetched_at))}</td><td>${esc(r.cov)}</td><td class="c-why">${esc(r.why||'—')}</td><td>${safeUrl(r.s.url)?`<a class="refl" href="${esc(safeUrl(r.s.url))}" target="_blank" rel="noopener noreferrer" aria-label="Referência oficial de ${esc(r.n)} (nova aba)">${ic('ext',16)}</a>`:'—'}</td></tr>`;
- $('m-sources').innerHTML=modHead('Status das fontes','Saúde operacional das fontes de inteligência. Suspensão por licenciamento não é falha operacional.',ic('sources',28))+
+ const trow=r=>`<tr class="row" tabindex="0" data-k="src-${esc(r.n)}"><td><b>${esc(r.n)}</b><span class="m-only3 muted">${esc(r.cat)}</span></td><td>${esc(r.cat)}</td><td>${esc(r.int)}</td><td><span class="st ${r.c}">${esc(((D.sources[r.n]||{}).origin&&r.e==='LIVE')?'Resposta gravada ('+plainDate((D.sources[r.n].origin||{}).capturado_em)+')':SRC_STATE_TXT[r.e]||r.t)}</span><span class="st-kind">${esc(r.kind)}</span><span class="st-kind st-auth">Autorização: ${esc(authTxt(r.n,r.s))}</span></td><td class="num">${r.s.fetched_at||r.e==='EMPTY'?esc(r.s.count??0):'—'}</td><td class="c-date">${r.s.fetched_at?fdt(r.s.fetched_at):'—'}${r.s.last_attempt&&r.s.last_attempt!==r.s.fetched_at?`<span class="st-kind">tentativa: ${fdt(r.s.last_attempt)}</span>`:''}</td><td>${esc(ageTxt(r.s.fetched_at))}</td><td>${esc(r.cov)}</td><td class="c-why">${esc(r.why||'—')}</td><td>${safeUrl(r.s.url)?`<a class="refl" href="${esc(safeUrl(r.s.url))}" target="_blank" rel="noopener noreferrer" aria-label="Referência oficial de ${esc(r.n)} (nova aba)">${ic('ext',16)}</a>`:'—'}</td></tr>`;
+ $('m-sources').innerHTML=modHead('Status das fontes',HIDDEN()?'Saúde operacional, método e créditos das fontes ativas.':'Saúde operacional das fontes de inteligência. Fonte fora de operação não é falha.',ic('sources',28))+
  `<div class="src-times"><span><small>Dados gerados em</small><b>${esc(plainDate(D.generated_at))}</b></span><span><small>Idade efetiva</small><b>${esc(ageTxt(D.generated_at))}</b></span><span><small>Origem do disparo</small><b>${esc(trig)}</b></span><span><small>Última tentativa de coleta</small><b>${tm.attempt?esc(plainDate(tm.attempt)):'não registrada'}</b></span><span><small>Última coleta válida</small><b>${tm.valid?esc(plainDate(tm.valid)):'por fonte, na tabela'}</b></span><span><small>Geração</small><b>${tm.gen?esc(tm.gen):'não registrada'}</b></span><span><small>Última publicação verificada</small><b>${tm.pub?esc(plainDate(tm.pub.verified_at))+(tm.pub.generation_id!==tm.gen?' (geração anterior)':''):'não verificada'}</b></span></div>
- <div class="kpis kpis-6">${kpiS('k-sub','sources','Fontes cadastradas',allR,'no arquivo de dados')}${kpiS('k-kev','check','Habilitadas',enabled,'publicação não suspensa')}${kpiS('k-ok','okc','Em dia',by('LIVE')+by('EMPTY'),'inclui consultadas sem registros')}${kpiS('k-crit','clock','Desatualizadas',by('STALE'),'última coleta > 45 min')}${kpiS('k-p1','xc','Indisponíveis',by('UNAVAILABLE'),'falha ou coleta não ocorrida')}${kpiS('k-susp','lock','Suspensas',by('SUSPENDED'),'licenciamento (não é falha)')}${by('DEGRADED')?kpiS('k-deg','warn','Qualidade parcial',by('DEGRADED'),'resposta válida, dados incompletos'):''}</div>
+ <div class="kpis kpis-6">${kpiS('k-sub','sources','Fontes cadastradas',allR,'no arquivo de dados')}${kpiS('k-kev','check','Habilitadas',enabled,'publicação não suspensa')}${kpiS('k-ok','okc','Em dia',by('LIVE')+by('EMPTY'),'inclui consultadas sem registros')}${kpiS('k-crit','clock','Desatualizadas',by('STALE'),'última coleta > 45 min')}${kpiS('k-p1','xc','Indisponíveis',by('UNAVAILABLE'),'falha ou coleta não ocorrida')}${HIDDEN()?'':kpiS('k-susp','xc','Fora de operação',by('SUSPENDED'),'não é falha')}${by('DEGRADED')?kpiS('k-deg','warn','Qualidade parcial',by('DEGRADED'),'resposta válida, dados incompletos'):''}</div>
  <div class="work"><section class="pane span4">${secH('Distribuição por estado')}<div class="stack-bar" role="img" aria-label="${esc(stDist.map(([k,n])=>k+': '+n).join('; '))}">${stDist.map(([k,n],i)=>n?`<i class="sb sb${i}" data-wp="${(n/allR*100).toFixed(2)}" title="${esc(k)}: ${n}"></i>`:'').join('')}</div><ul class="sb-leg">${stDist.map(([k,n],i)=>`<li><i class="sb${i}" aria-hidden="true"></i>${esc(k)}<b class="num">${n}</b></li>`).join('')}</ul><p class="pane-sub">${tm.gen?'Qualidade parcial (DEGRADED) é avaliada a cada coleta.':'Este arquivo de dados é anterior ao pipeline da Entrega 2: qualidade parcial (DEGRADED) não registrada.'}</p></section>
  <section class="pane span4">${secH('Registros por fonte','só fontes com coleta válida')}${hbarsS(counts,{empty:'Nenhuma fonte com coleta válida.'})}</section>
  <section class="pane span4">${secH('Por categoria de inteligência')}${hbarsS(countBy(Object.keys(D.sources),SRC_CAT))}</section></div>
  ${ftTgl()}<div class="ftools ftc${MS.ftOpen?' open':''}" id="ftc">${ssel('sCat','Categoria',cats,MS.srcCat)}<span class="pane-sub">Sem histórico de disponibilidade, SLA, latência ou percentual de sucesso: o coletor não registra esses dados.</span></div>
  ${groups.map(([g,t])=>{const rs=rows.filter(r=>r.grp===g);return rs.length?`<h3 class="sec-t">${esc(t)} <span class="muted">${rs.length}</span></h3><div class="tbl-wrap src-wrap"><table class="vt st-t" ${g===3?'':''}><thead><tr><th scope="col">Fonte</th><th scope="col">Categoria</th><th scope="col">Integração</th><th scope="col">Estado</th><th scope="col">Registros</th><th scope="col">Última coleta válida</th><th scope="col">Idade</th><th scope="col">Cobertura temporal</th><th scope="col">Motivo</th><th scope="col"><span class="sr-only">Referência</span></th></tr></thead><tbody>${rs.map(trow).join('')}</tbody></table></div>`:''}).join('')}`;
+ const esc_=D.sources['GitHub Advisory Database']&&D.sources['GitHub Advisory Database'].escopo;
+ if(esc_)$('m-sources').insertAdjacentHTML('beforeend',`<section class="pane">${secH('GitHub Advisory Database — escopo','enriquecimento das CVEs já monitoradas; não é cobertura completa do GHSA')}${dl2({'Recebidos':esc(String(esc_.recebidos??'—')),'Válidos':esc(String(esc_.validos??'—')),'CVEs correlacionadas':esc(String(esc_.cves_correlacionadas??0)),'Produtos enriquecidos':esc(String(esc_.produtos_enriquecidos??0)),'Versões corrigidas identificadas':esc(String(esc_.versoes_corrigidas??0)),'Sem correspondência no painel':esc(String(esc_.sem_correspondencia??0)),'Exclusivos não incorporados':esc(String(esc_.exclusivos_nao_incorporados??0))})}<p class="muted small">${esc(esc_.nota||'')}</p></section>`);
+ if(HIDDEN())$('m-sources').insertAdjacentHTML('beforeend',`<section class="pane method">${secH('Créditos e licenças')}<ul class="checks credits">${CREDITS.filter(c=>D.sources[c[0]]||(c[0]==='MITRE ATT&CK'&&ATK)).map(([n,t,u])=>`<li><b>${esc(n)}</b> — ${esc(t)} ${u?aExt(u,'termos'):''}</li>`).join('')}</ul><p class="muted small">Cada registro publicado guarda a fonte de cada campo (proveniência). Pedidos de correção ou remoção: contato@intelsecops.com.</p></section>`);
  window.__srcRows=rows;
  $('sCat').onchange=e=>{MS.srcCat=e.target.value;saveMS();mSources();bindFt();applyBars();renderExport();$('sCat').focus()};
 }
+const CREDITS=[['CISA KEV','catálogo de vulnerabilidades exploradas, CISA (CC0 1.0).','https://www.cisa.gov/known-exploited-vulnerabilities-catalog'],['NIST NVD','“This product uses data from the NVD API but is not endorsed or certified by the NVD.”','https://nvd.nist.gov/developers/terms-of-use'],['FIRST EPSS','Exploit Prediction Scoring System, FIRST.org.','https://www.first.org/epss/'],['CVE Program','CVE® — Copyright © The MITRE Corporation; CVE Terms of Use.','https://www.cve.org/Legal/TermsOfUse'],['CISA Advisories','avisos da CISA (título e link).','https://www.cisa.gov/news-events/cybersecurity-advisories'],['CERT-EU','© CERT-EU, reutilização sob CC BY 4.0 (título e link).','https://cert.europa.eu/legal-notice'],['GitHub Advisory Database','github/advisory-database, CC BY 4.0.','https://github.com/github/advisory-database'],['MITRE ATT&CK','© The MITRE Corporation. Reproduzido e distribuído com permissão da MITRE.','https://attack.mitre.org/resources/legal-and-branding/terms-of-use/']];
 const ftTgl=()=>`<button type="button" class="btn btn-sm ft-tgl" id="ftTgl" aria-expanded="${!!MS.ftOpen}" aria-controls="ftc">${ic('filter',18)}Filtros do módulo${ic('chevd',16)}</button>`;
 const MODS={brief:mBrief,ransom:mRansom,actors:mActors,iocs:mIocs,brasil:mBrasil,watch:mWatch,hunt:mHunt,sources:mSources};
 function renderModules(){const f=MODS[cur];if(!f)return;f();bindFt()}
 function bindFt(){const t=$('ftTgl');if(t)t.onclick=()=>{MS.ftOpen=!MS.ftOpen;saveMS();t.setAttribute('aria-expanded',String(MS.ftOpen));$('ftc').classList.toggle('open',MS.ftOpen)}}
 
 const normalize=d=>{d.vulns=d.vulns||[];d.iocs=d.iocs||[];d.news=d.news||[];d.sources=d.sources||{};delete d.ransomware;return d};
-// OPS-003/E2: carregamento condicional. O status.json (leve) é revalidado pelo navegador (ETag/Last-Modified,
+// carregamento condicional. O status.json (leve) é revalidado pelo navegador (ETag/Last-Modified,
 // cache 'no-cache'); o data.json só é baixado quando a geração muda, num endereço por geração (?g=), o que
 // evita servir dado velho de CDN. Falha de rede ou arquivo inválido preserva a última versão válida.
 let ST=null,lastCheck=0,loadErr=null,badGen=null;
@@ -961,6 +1067,9 @@ async function load(manual){
   }
   if(st)ST=st;
   if(!C)C=await fetch('curated.json?t='+Date.now()).then(r=>r.ok?r.json():null).catch(()=>null);
+  if(ATK===null)ATK=!(D.catalogs&&D.catalogs.attack==='attack.json')?false:await fetch('attack.json?t='+Date.now()).then(r=>r.ok?r.json():false).catch(()=>false);
+  if(!L6&&D.presentation&&D.presentation.layout==='6'){L6=true;renderNav();document.querySelectorAll('#side .nlink').forEach(a=>{const on=a.dataset.v===cur;a.classList.toggle('on',on);on?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current')});if(cur)$('vt').textContent=TITLES[cur]}
+  navScope();originBanner();
   loadErr=null;
   renderFilters();render();
   if(manual)toast(changed?`Novo arquivo carregado: gerado em ${fdt(D.generated_at)}.`:`O arquivo disponível é o mesmo, gerado em ${fdt(D.generated_at)}. Novas coletas dependem do agendamento do servidor.`);

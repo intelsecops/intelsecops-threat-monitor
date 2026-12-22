@@ -1,4 +1,4 @@
-"""Construção e verificação do pacote publicável (OPS-002 / OPS-003).
+"""Construção e verificação do pacote publicável.
 
 O pacote contém só: os arquivos estáticos aprovados de docs/ (lista fechada), o data.json gerado
 pela política, o status.json leve e o manifest.json com SHA-256 de cada arquivo e o identificador
@@ -52,7 +52,7 @@ def build_status(public, sources, generation_id, run, published, data_sha256):
     attempts = [s.get("last_attempt") for s in act.values() if s.get("last_attempt")]
     successes = [s.get("last_success") for s in act.values() if s.get("last_success")]
     suspended = len(sources) - len(act)
-    # COV-001: semântica única em pipeline/coverage.py (igual à interface); suspensas nunca rebaixam a saúde operacional
+    # semântica única em pipeline/coverage.py (igual à interface); suspensas nunca rebaixam a saúde operacional
     cs = coverage.summarize(sources, _ts(public.get("generated_at")))
     cov = cs["state"]
     abr = "completa" if not suspended else "limitada"
@@ -79,7 +79,7 @@ def build_status(public, sources, generation_id, run, published, data_sha256):
                                {"state": abr, "enabled": len(act), "registered": len(sources), "suspended": suspended}),
                      "note": (f"Cobertura operacional {cov}: {cs['in_date']} de {cs['enabled']} fontes habilitadas em dia"
                               + ("." if hidden else f"; abrangência: {len(act)} de {len(sources)} fontes habilitadas"
-                                 + (f" ({suspended} suspensas por política)" if suspended else "") + "."))},
+                                 + (f" ({suspended} fora de operação)" if suspended else "") + "."))},
         "sources": {n: {k: s.get(k) for k in ("status", "auth", "last_attempt", "last_success", "fails",
                                                 "next_due", "kind")} for n, s in sources.items()},
         "integrity": {"data_sha256": data_sha256, "manifest": "manifest.json"},

@@ -244,7 +244,7 @@ nav{flex:1;overflow-y:auto;padding:0 12px 12px}
 .alist .ext{color:var(--acc);display:grid;place-items:center;width:28px;height:28px;border-radius:6px}
 .alist .ext:hover{background:var(--acc-soft)}
 
-/* últimas CVEs (CTI-010) */
+/* últimas CVEs */
 .ltools{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:4px 0 10px}
 .lt{width:100%;border-collapse:collapse;font-size:14px}
 .lt th{color:var(--sub);font-size:13px;font-weight:600;text-align:left;padding:6px 10px;border-bottom:1px solid var(--line2);white-space:nowrap}
@@ -1026,7 +1026,7 @@ body.printview .br-logo{background:#0A1220;border-radius:10px;padding:8px 12px}
 .kpis .kpi2,.kpi2 .kbody{min-width:0}
 .kn.txt{overflow-wrap:anywhere}
 @media (max-width:640px){.br-kpis .kn.txt{font-size:20px}}
-/* Sprint 03 E1 — HUNT-003: metadados por consulta */
+/* Sprint 03 E1 — metadados por consulta */
 .tag-pend{color:#FF8A8A;border-color:rgba(255,87,87,.5)}
 .tag-off{color:#A8BAD1;border-color:#263A53;text-decoration:line-through}
 .qmeta{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px 16px;margin:8px 0 10px;font-size:13px}
@@ -1060,7 +1060,7 @@ body.printview .br-logo{background:#0A1220;border-radius:10px;padding:8px 12px}
  .cov-detail .cov-cards{display:grid}
 }
 
-/* Sprint 03 E3B — cabeçalho e cobertura sem sobreposição nem truncamento (achado do Ghost em 320 px).
+/* Sprint 03 E3B — cabeçalho e cobertura sem sobreposição nem truncamento (achado da revisão em 320 px).
    A informação de atualização quebra linha em vez de ser cortada; o título da cobertura encolhe e
    quebra linha antes de alcançar o botão de expansão. */
 .hdr-title{min-width:0}
@@ -1095,3 +1095,16 @@ body.printview .br-logo{background:#0A1220;border-radius:10px;padding:8px 12px}
 /* E3B — Últimas CVEs com seletor de recorte: controles quebram linha antes de espremer o título */
 @media (max-width:1599px){.latest-pane .pane-h{flex-wrap:wrap}.lt-ctl{width:100%;flex-wrap:wrap}}
 @media (max-width:900px){.lt-ctl .selectish:first-child{grid-column:1/-1}}
+
+/* E3: produtos adicionais e vetores CVSS */
+.more-prod{display:inline-block;margin-left:.35em;padding:0 .4em;border-radius:.6em;font-size:.78em;font-weight:600;background:var(--chip,rgba(120,140,170,.18));color:inherit;white-space:nowrap}
+.cvss-all tr.vec td{padding-top:0;border-top:0}
+.cvss-all tr.vec code{font-size:.78em;word-break:break-all;opacity:.85}
+/* E3: catálogo ATT&CK e créditos */
+.aff.atk li{margin-bottom:.6em}
+.atk-cat{margin-top:1rem}
+.credits li{line-height:1.45}
+
+/* E4: item de menu fora do escopo (atributo hidden) não pode reaparecer por regra de display */
+.nlink[hidden],[data-v][hidden]{display:none!important}
+.origin-banner{margin:.5rem 1rem 0;padding:.55rem .8rem;border-radius:.6rem;border:1px dashed var(--line,#8aa);font-size:.86rem;line-height:1.4;background:rgba(240,180,40,.10)}

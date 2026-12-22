@@ -2,7 +2,7 @@ name: Monitor independente (status público)
 
 # Arquitetura H: roda no repositório PÚBLICO (minutos gratuitos) e lê SOMENTE o status.json publicado.
 # Sem segredos e sem permissão de escrita. INATIVO até a variável WATCHDOG_ENABLED = "true".
-# Frequência aprovada pelo Ghost (E3B): a cada 15 min, fora dos minutos de pico.
+# Frequência aprovada na revisão (E3B): a cada 15 min, fora dos minutos de pico.
 
 on:
   schedule:

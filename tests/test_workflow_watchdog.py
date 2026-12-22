@@ -1,4 +1,4 @@
-"""OPS-002 (estrutura do workflow) e OPS-004 (alertas), sem rede."""
+"""Estrutura do workflow e avaliação de alertas, sem rede."""
 import json
 import os
 import re
@@ -78,7 +78,7 @@ class Watchdog(unittest.TestCase):
     def st(self, **kw):
         base = {"status_schema": 1, "generation_id": "g2", "generated_at": "2026-12-20T17:37:00Z",
                 "sources": {"CISA KEV": {"status": "LIVE", "auth": "full", "fails": 0},
-                            "abuse.ch URLhaus": {"status": "SUSPENDED", "auth": "suspended", "fails": 0}},
+                            "Fonte desligada (teste)": {"status": "SUSPENDED", "auth": "suspended", "fails": 0}},
                 "last_verified_publication": {"generation_id": "g2", "verified_at": "2026-12-20T17:39:00Z"}}
         base.update(kw)
         return base

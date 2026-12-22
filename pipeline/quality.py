@@ -1,4 +1,4 @@
-"""DATA-004 / DATA-005 — qualidade, estado e cobertura temporal por fonte.
+"""qualidade, estado e cobertura temporal por fonte.
 
 Estados:
 - LIVE: coleta válida nesta execução (ou reaproveitada dentro do intervalo da fonte).
@@ -86,7 +86,7 @@ def classify(contract, auth_mode, now, prev=None, outcome=None, due=True):
     age_min = (now - last_ok).total_seconds() / 60 if last_ok else None
 
     if auth_mode == "suspended":
-        return dict(base, status="SUSPENDED", fails=0, reason="Suspensa por política de licenciamento.",
+        return dict(base, status="SUSPENDED", fails=0, reason="Fora de operação nesta distribuição.",
                     kind="suspended"), False, []
 
     if not due and prev.get("status") in ("LIVE", "EMPTY", "DEGRADED") and age_min is not None \

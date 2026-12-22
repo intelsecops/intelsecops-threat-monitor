@@ -28,7 +28,7 @@ class VersaoAprovada(unittest.TestCase):
         rc, _ = V.consultar("o/r", SHA, "t", opener=resp([self.ex(1, "failure"), self.ex(2, "success")]))
         self.assertEqual(rc, V.APROVADO)
 
-    def test_sucesso_antigo_nao_vale_com_falha_posterior(self):        # achado do Phantom
+    def test_sucesso_antigo_nao_vale_com_falha_posterior(self):        # achado da revisão
         rc, msg = V.consultar("o/r", SHA, "t", opener=resp([self.ex(1, "success"), self.ex(2, "failure")]))
         self.assertEqual(rc, V.NAO_APROVADO)
         self.assertIn("failure", msg)

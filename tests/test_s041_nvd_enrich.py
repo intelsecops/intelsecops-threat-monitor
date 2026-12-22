@@ -1,4 +1,4 @@
-"""Sprint 04.1 — correção do Ghost no enriquecimento do NVD: cache × cota, validade, revalidação, falhas."""
+"""Sprint 04.1 — correção da revisão no enriquecimento do NVD: cache × cota, validade, revalidação, falhas."""
 import copy
 import json
 import os
