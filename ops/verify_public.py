@@ -82,6 +82,24 @@ IPV4 = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])")
 EXTERNAL_LOAD = re.compile(r"<(script|link|img|iframe|source)\b[^>]*(src|href)\s*=\s*[\"']?\s*(https?:)?//", re.I)
 
 
+def _so_hosts(o):
+    """URLs viram só o host: um IP literal no host continua detectado; números de versão no CAMINHO
+    (ex.: github.com/x/blob/5.4.3.16/...) não são endereços e não devem reprovar o pacote."""
+    if isinstance(o, str):
+        if re.match(r"^https?://", o, re.I):
+            from urllib.parse import urlsplit
+            try:
+                return urlsplit(o).hostname or ""
+            except ValueError:
+                return o
+        return o
+    if isinstance(o, list):
+        return [_so_hosts(x) for x in o]
+    if isinstance(o, dict):
+        return {k: _so_hosts(v) for k, v in o.items()}
+    return o
+
+
 def real_ipv4s(text):
     out = []
     for m in IPV4.finditer(text):
@@ -134,7 +152,7 @@ def check_data(d, cfg, markers):
     # E3B: versões afetadas e CPE também trazem números no formato a.b.c.d.
     scan["vulns"] = [{k: v for k, v in x.items() if k not in ("name", "desc", "affected", "cpe")}
                      for x in d.get("vulns") or []]
-    ips = real_ipv4s(json.dumps(scan, ensure_ascii=False))
+    ips = real_ipv4s(json.dumps(_so_hosts(scan), ensure_ascii=False))
     if ips:
         problems.append(f"data.json: IPv4 real fora de iocs[]: {len(set(ips))} endereço(s)")
     return problems
