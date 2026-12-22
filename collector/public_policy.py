@@ -29,24 +29,42 @@ VULN_FIELDS = ("cve", "vendor", "product", "name", "kev", "due", "desc", "action
                "watch", "_src", "prov",
                # Sprint 03 E3B (DATA-007..012, CTI-010): detalhe do NVD, sempre normalizado em _clean_detail
                "cvss_by", "cvss_all", "mod", "nvd_status", "affected", "cpe", "refs", "cwe", "fprov", "rec_in",
-               "nvd_at", "nvd_stale")
+               "nvd_at", "nvd_stale",
+               # Sprint 04.2 E3: registro oficial (CVE Program) — afetados completos, divergências, SSVC
+               "affected_total", "affected_unidentified", "vendor_label", "divergencias", "ssvc",
+               "cve_assigner", "cve_updated", "lente", "advisories")
 # prio/prio_reason são recalculados aqui, nunca copiados
 
 # Campos que vêm de uma fonte de ENRIQUECIMENTO (não da fonte principal do registro).
 # Cada grupo só sai se a fonte dele estiver em modo "full"; senão o campo é retirado
-# e a prioridade é recalculada sem ele (RC2, correção 1 do Ghost).
+# e a prioridade é recalculada sem ele (RC2, correção 1 da revisão).
 ENRICHMENT_FIELDS = {
     "FIRST EPSS": ("epss", "pct", "epss_date"),
-    "NIST NVD": ("cvss", "cvss_ver", "pub", "cvss_by", "cvss_all", "mod", "nvd_status", "affected", "cpe", "refs",
+    "NIST NVD": ("cvss", "cvss_ver", "pub", "cvss_by", "mod", "nvd_status", "cpe", "refs",
                  "cwe", "nvd_at", "nvd_stale"),
+    # E3: `affected` e `cvss_all` são filtrados ELEMENTO A ELEMENTO pela fonte de cada um (_filter_by_source)
+    "CVE Program": ("ssvc", "divergencias", "cve_assigner", "cve_updated", "affected_unidentified"),
+    "GitHub Advisory Database": ("advisories",),
 }
+# fonte (rótulo gravado no elemento) → nome da fonte na política
+def feed_of(label):
+    label = label or ""
+    if label.startswith("CVE Program") or label.startswith(("CNA ", "ADP ")):
+        return "CVE Program"
+    if label.startswith("NIST NVD") or label in ("NVD", "CNA", "CNA (via NVD)"):
+        return "NIST NVD"
+    if label.startswith("CISA KEV"):
+        return "CISA KEV"
+    if label.startswith("GitHub Advisory"):
+        return "GitHub Advisory Database"
+    return None
 # DATA-012: chave de proveniência → campo que precisa existir no registro publicado
 FPROV_FIELD = {"vendor": "vendor", "product": "product", "versions": "affected", "cvss": "cvss", "epss": "epss",
-               "exploitation": "kev", "watch": "watch", "prio": None}
+               "exploitation": "kev", "watch": "watch", "prio": None, "ssvc": "ssvc"}
 INPUT_LABEL = {"FIRST EPSS": "EPSS", "NIST NVD": "CVSS"}
 IOC_FIELDS = ("v", "t", "fam", "ctx", "first", "last", "conf", "src", "ref", "_src")
-NEWS_FIELDS_LINKS = ("title", "date", "feed", "link", "kind", "br", "telecom", "watch", "cats", "_src")
-SOURCE_FIELDS = ("status", "fetched_at", "count", "url", "error", "secs", "mode", "license_ref", "reason",
+NEWS_FIELDS_LINKS = ("title", "date", "feed", "link", "kind", "br", "telecom", "watch", "cats", "_src", "lente")
+SOURCE_FIELDS = ("origin", "escopo", "status", "fetched_at", "count", "url", "error", "secs", "mode", "license_ref", "reason",
                  # Sprint 03 E2 (DATA-003/004/005): contrato, qualidade e cobertura por fonte; autorização
                  # (auth) separada da saúde (status). Só números, datas, rótulos e motivos já redigidos.
                  "auth", "auth_label", "category", "integration", "interval_min", "last_attempt",
@@ -203,6 +221,9 @@ def build_public(raw, cfg):
     ref_day = str(raw.get("generated_at") or "")[:10] or None
     withheld = {src: list(fields) for src, fields in ENRICHMENT_FIELDS.items() if mode_of(src) != "full"}
     vulns = []
+    v1 = cfg.get("publication", {}).get("prioritization") == "v1"
+    if v1:  # import tardio: com a regra v0 (padrão) o coletor não depende do módulo novo
+        from pipeline.prioridade_v1 import prioridade as prioridade_v1
     for v in raw.get("vulns") or []:
         primary = v.get("_src", "")
         if mode_of(primary) != "full":
@@ -217,6 +238,7 @@ def build_public(raw, cfg):
             for f in fields:
                 rec.pop(f, None)
             blocked.append(src)
+        _filter_by_source(rec, v, mode_of)
         _clean_detail(rec)
         cve = rec.get("cve", "")
         if CVE_RE.match(cve):  # referências montadas aqui, não copiadas da coleta
@@ -226,6 +248,12 @@ def build_public(raw, cfg):
         rec["prio"], rec["prio_reason"], limited = priority_v0(rec, ref_day, blocked)
         if limited:
             rec["prio_limited_by"] = limited
+        if v1:                                   # PR 3 (aprovada): severidade × prioridade operacional
+            p_, desc_, mot_, desc_unk, sev_ = prioridade_v1(rec)
+            rec.update({"prio": p_, "prio_desc": desc_, "prio_reason": "; ".join(mot_), "prio_unknown": desc_unk})
+            rec.pop("prio_limited_by", None)
+            if sev_:
+                rec["sev"] = sev_
         vulns.append(rec)
     vulns.sort(key=lambda r: (r["prio"], -(r.get("epss") or 0), r.get("cve", "")))
 
@@ -255,7 +283,8 @@ def build_public(raw, cfg):
             "modes": {n: s["mode"] for n, s in sources.items()},
             "suspended_note": pub.get("suspended_note"),
             "notices": pub.get("notices", []),
-            "withheld_fields": withheld,
+            # só fontes registradas na política (fonte nunca configurada não vira "pendência" pública)
+            "withheld_fields": {k: f for k, f in withheld.items() if k in pub.get("sources", {})},
         },
         "kev_catalog": raw.get("kev_catalog"),
         "sources": sources,
@@ -266,12 +295,158 @@ def build_public(raw, cfg):
         "run": _pick(raw.get("run") or {}, ("event", "schedule", "run_id", "origin", "started_at", "generation_id"), set()),
         "config": raw.get("config"),
     }
+    if isinstance(raw.get("data_origin"), dict):           # E4: prévia com respostas gravadas — nunca rotulada "ao vivo"
+        do = raw["data_origin"]
+        out["data_origin"] = {"tipo": _s(do.get("tipo"), 40), "nota": _s(do.get("nota"), 300),
+                              "capturado_em": _s(do.get("capturado_em"), 40)}
+    for v in out.get("vulns") or []:
+        if "advisories" in v:
+            v["advisories"] = [u[:300] for u in v["advisories"] or [] if isinstance(u, str)
+                               and u.startswith("https://github.com/advisories/GHSA-")][:5] or None
+    for n, s_ in out["sources"].items():
+        e = s_.get("escopo")
+        if e is not None:
+            s_["escopo"] = ({k: e[k] for k in ("recebidos", "validos", "cves_correlacionadas", "produtos_enriquecidos",
+                                               "versoes_corrigidas", "sem_correspondencia", "exclusivos_nao_incorporados")
+                             if isinstance(e.get(k), int)} | ({"nota": _s(e.get("nota"), 200)} if e.get("nota") else {})) \
+                if isinstance(e, dict) else None
+        o = s_.get("origin")
+        if o is not None:
+            s_["origin"] = {"tipo": _s(o.get("tipo"), 30), "capturado_em": _s(o.get("capturado_em"), 40)} if isinstance(o, dict) else None
+    _public_presentation(out, pub)
     assert_public_safe(out)
     return out
 
 
+RELACOES = {"vulnerabilidade potencialmente relevante para o setor", "produto utilizado no setor de telecomunicações",
+            "campanha direcionada ao Brasil (aviso oficial)", "aviso com relevância nacional"}
+LENTE_TEL = {"CPE / roteador de acesso", "Borda / VPN / firewall", "Núcleo / equipamento de operadora",
+             "DNS / BGP / roteamento", "OSS / BSS / gestão de rede"}
+
+
+def _clean_lente(x):
+    if not isinstance(x, dict):
+        return None
+    out = {}
+    if isinstance(x.get("telecom"), list):
+        out["telecom"] = [t for t in x["telecom"] if t in LENTE_TEL][:5] or None
+    b = x.get("brasil")
+    if isinstance(b, dict) and isinstance(b.get("pontos"), int):
+        out["brasil"] = {"pontos": max(0, min(b["pontos"], 9)),
+                         "motivos": [_s(m, 160) for m in b.get("motivos") or [] if _s(m, 160)][:5]}
+    if x.get("relacao") in RELACOES:
+        out["relacao"] = x["relacao"]
+    out = {k: v for k, v in out.items() if v}
+    if out:
+        out["versao"] = _s(x.get("versao"), 40)
+    return out or None
+
+
+def _public_presentation(out, pub):
+    """E3 — decisão da IntelSecOps: a versão pública não expõe governança interna.
+    - `hide_suspended`: fontes suspensas, motivos de suspensão, referências LIC-* e avisos administrativos saem do
+      JSON público (o status.json continua com a CONTAGEM, para a cobertura não parecer maior do que é);
+    - `watchlist_public: false`: a watchlist do coletor (inventário de tecnologias da empresa) não é publicada.
+    Desligados por padrão até decisão interna; ligados na prévia local."""
+    for coll in ("vulns", "news"):
+        for it in out.get(coll) or []:
+            if "lente" in it:
+                it["lente"] = _clean_lente(it["lente"])
+                if it["lente"] is None:
+                    del it["lente"]
+    if pub.get("hide_suspended"):
+        susp = [n for n, s in out["sources"].items() if s.get("mode") == "suspended"]
+        for n in susp:
+            del out["sources"][n]
+        pol = out["public_policy"]
+        pol["modes"] = {n: m for n, m in pol["modes"].items() if m != "suspended"}
+        pol["withheld_fields"] = {}
+        pol.pop("suspended_note", None)
+        pol["notices"] = [x for x in pol.get("notices") or [] if isinstance(x, str) and "LIC-" not in x and "suspens" not in x.lower()]
+        for s in out["sources"].values():
+            s.pop("license_ref", None)
+        out["presentation"] = {"suspended_hidden": True}      # sem contagem nem nomes das ocultas
+    if pub.get("prioritization") == "v1":
+        out.setdefault("presentation", {})["prioritization"] = "v1"
+    if pub.get("layout") == "6":                               # prévia: organização em 6 áreas
+        out.setdefault("presentation", {})["layout"] = "6"
+    if pub.get("watchlist_public") is False:
+        for v in out.get("vulns") or []:
+            v.pop("watch", None)
+            if isinstance(v.get("fprov"), dict):
+                v["fprov"].pop("watch", None)
+        for n in out.get("news") or []:
+            n.pop("watch", None)
+        if isinstance(out.get("config"), dict):
+            out["config"] = {k: v for k, v in out["config"].items() if k != "watchlist"}
+
+
 def _s(x, n=200):
     return x[:n] if isinstance(x, str) else None
+
+
+def _filter_by_source(rec, raw, mode_of):
+    """E3: cada produto afetado e cada pontuação CVSS só sai se a SUA fonte estiver em modo "full".
+    Fabricante/produto e CVSS escalares vindos de fonte retida são recalculados a partir do que sobrou."""
+    ok = lambda label: (feed_of(label) or "NIST NVD") and mode_of(feed_of(label) or "NIST NVD") == "full"  # noqa: E731
+    if isinstance(rec.get("affected"), list):
+        keep = []
+        for a in rec["affected"]:
+            if not isinstance(a, dict):
+                continue
+            srcs = [x for x in (a.get("sources") or [a.get("source") or "NIST NVD (CPE)"]) if ok(x)]
+            if not srcs:
+                continue
+            if a.get("sources") or a.get("source"):          # formato E3; o formato antigo do NVD fica como era
+                a = dict(a, sources=srcs, source=a.get("source") if ok(a.get("source") or "NIST NVD (CPE)") else srcs[0])
+            if a.get("versions_from") and not ok(a["versions_from"]):
+                alt = {k: x for k, x in (a.get("versions_alt") or {}).items() if ok(k)}
+                a["versions"] = next(iter(alt.values()), [])
+                a.pop("versions_from", None)
+            if isinstance(a.get("versions_alt"), dict):
+                a["versions_alt"] = {k: x for k, x in a["versions_alt"].items() if ok(k)} or None
+            keep.append(a)
+        dropped = len(rec["affected"]) - len(keep)
+        rec["affected"] = keep or None
+        if dropped and isinstance(rec.get("affected_total"), int):
+            rec["affected_total"] = max(rec["affected_total"] - dropped, len(keep))
+    if isinstance(rec.get("cvss_all"), list):
+        rec["cvss_all"] = [m for m in rec["cvss_all"] if isinstance(m, dict) and ok(m.get("by") or "NVD")] or None
+    vsrc = raw.get("_vendor_src")
+    if vsrc and not ok(vsrc):                               # escalar veio de fonte retida
+        order = ("oficial", "oficial (ecossistema)", "curado", "suplementar", "derivado")
+        best = next((a for o in order for a in rec.get("affected") or [] if a.get("confidence") == o and a.get("product")), None)
+        if best:
+            rec["vendor"], rec["product"] = best.get("vendor") or "", best["product"]
+        elif raw.get("_vendor_from") != "kev":
+            rec["vendor"], rec["product"] = "", ""
+        rec.pop("vendor_label", None)
+    if rec.get("cvss_by") and feed_of(rec["cvss_by"]) == "CVE Program" and mode_of("CVE Program") != "full":
+        for k in ("cvss", "cvss_ver", "cvss_by"):
+            rec.pop(k, None)
+
+
+_BY_RE = re.compile(r"^(NVD|CNA|CNA \(via NVD\)|(CNA|ADP) [\w .\-]{1,40})$")
+_AFF_TXT = ("vendor", "product", "package", "ecosystem", "default_status", "source", "confidence", "versions_from")
+
+
+def _clean_affected(a):
+    if not isinstance(a, dict) or not _s(a.get("product")):
+        return None
+    out = {k: _s(a.get(k), 120) for k in _AFF_TXT if _s(a.get(k))}
+    out["vendor"] = _s(a.get("vendor"), 80) or ""
+    out["versions"] = [_s(x, 80) for x in a.get("versions") or [] if _s(x, 80)][:12]
+    for k in ("fixed",):
+        if isinstance(a.get(k), list):
+            out[k] = [_s(x, 80) for x in a[k] if _s(x, 80)][:8] or None
+    if isinstance(a.get("sources"), list):
+        out["sources"] = [_s(x, 60) for x in a["sources"] if _s(x, 60)][:6]
+    if isinstance(a.get("versions_alt"), dict):
+        out["versions_alt"] = {_s(k, 60): [_s(x, 80) for x in xs if _s(x, 80)][:6]
+                               for k, xs in list(a["versions_alt"].items())[:4] if _s(k, 60) and isinstance(xs, list)} or None
+    if isinstance(a.get("cpes"), list):
+        out["cpes"] = [c[:250] for c in a["cpes"] if isinstance(c, str) and c.startswith("cpe:")][:4] or None
+    return {k: v for k, v in out.items() if v not in (None, [], {})} | {"vendor": out["vendor"], "versions": out["versions"]}
 
 
 def _clean_detail(rec):
@@ -284,15 +459,38 @@ def _clean_detail(rec):
                 continue
             out.append({k: v for k, v in (("ver", _s(m.get("ver"), 4)), ("score", float(m["score"])),
                                           ("sev", _s(m.get("sev"), 10)), ("vector", _s(m.get("vector"), 200)),
-                                          ("by", m.get("by") if m.get("by") in ("NVD", "CNA") else None)) if v is not None})
-        rec["cvss_all"] = out[:8] or None
+                                          ("by", m.get("by") if isinstance(m.get("by"), str) and _BY_RE.match(m["by"]) else None))
+                                        if v is not None})
+        rec["cvss_all"] = out[:12] or None
     if "affected" in rec:
+        out = [x for x in (_clean_affected(a) for a in (rec["affected"] if isinstance(rec["affected"], list) else [])) if x]
+        rec["affected"] = out[:40] or None
+        if isinstance(rec.get("affected_total"), int) and out:
+            rec["affected_total"] = max(rec["affected_total"], len(rec["affected"]))
+        elif "affected_total" in rec:
+            rec["affected_total"] = len(out) or None
+    for k in ("affected_unidentified",):
+        if k in rec and not isinstance(rec[k], int):
+            rec[k] = None
+    if "vendor_label" in rec:
+        rec["vendor_label"] = _s(rec["vendor_label"], 200)
+    if "ssvc" in rec:
+        sv = rec["ssvc"] if isinstance(rec["ssvc"], dict) else {}
+        rec["ssvc"] = {k: _s(sv.get(k), 40) for k in ("exploitation", "automatable", "technical_impact", "by", "at")
+                       if _s(sv.get(k), 40)} or None
+    if "divergencias" in rec:
         out = []
-        for a in rec["affected"] if isinstance(rec["affected"], list) else []:
-            if isinstance(a, dict) and _s(a.get("product")):
-                out.append({"vendor": _s(a.get("vendor"), 80) or "", "product": _s(a.get("product"), 120),
-                            "versions": [_s(x, 80) for x in a.get("versions") or [] if _s(x, 80)][:6]})
-        rec["affected"] = out[:8] or None
+        for d in rec["divergencias"] if isinstance(rec["divergencias"], list) else []:
+            if isinstance(d, dict):
+                x = {k: _s(d.get(k), 160) for k in ("campo", "fonte", "valor") if _s(d.get(k), 160)}
+                if isinstance(d.get("oficial"), list):
+                    x["oficial"] = [_s(o, 160) for o in d["oficial"] if _s(o, 160)][:3]
+                if x.get("fonte"):
+                    out.append(x)
+        rec["divergencias"] = out[:10] or None
+    for k in ("cve_assigner", "cve_updated"):
+        if k in rec:
+            rec[k] = _s(rec[k], 40)
     if "cpe" in rec:
         rec["cpe"] = [c[:250] for c in rec["cpe"] if isinstance(c, str) and c.startswith("cpe:2.3:")][:15] \
             if isinstance(rec["cpe"], list) else None
@@ -308,7 +506,7 @@ def _clean_detail(rec):
             if isinstance(rec["cwe"], list) else None
     if "rec_in" in rec:
         rec["rec_in"] = [x for x in rec["rec_in"] if x in ("pub", "mod")] if isinstance(rec["rec_in"], list) else None
-    if "cvss_by" in rec and rec["cvss_by"] not in ("NVD", "CNA"):
+    if "cvss_by" in rec and not (isinstance(rec["cvss_by"], str) and _BY_RE.match(rec["cvss_by"])):
         rec["cvss_by"] = None
     for k in ("mod", "nvd_status", "nvd_at"):
         if k in rec:
