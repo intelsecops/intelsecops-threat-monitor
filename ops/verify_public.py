@@ -82,22 +82,48 @@ IPV4 = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])")
 EXTERNAL_LOAD = re.compile(r"<(script|link|img|iframe|source)\b[^>]*(src|href)\s*=\s*[\"']?\s*(https?:)?//", re.I)
 
 
-def _so_hosts(o):
-    """URLs viram só o host: um IP literal no host continua detectado; números de versão no CAMINHO
-    (ex.: github.com/x/blob/5.4.3.16/...) não são endereços e não devem reprovar o pacote."""
-    if isinstance(o, str):
-        if re.match(r"^https?://", o, re.I):
-            from urllib.parse import urlsplit
-            try:
-                return urlsplit(o).hostname or ""
-            except ValueError:
-                return o
-        return o
-    if isinstance(o, list):
-        return [_so_hosts(x) for x in o]
-    if isinstance(o, dict):
-        return {k: _so_hosts(v) for k, v in o.items()}
-    return o
+# Exceção ESTREITA para referências oficiais das vulnerabilidades (vulns[].refs[].url): só no CAMINHO da URL e só
+# em contexto reconhecido de versão de software. Host, parâmetros (?query) e fragmento (#...) continuam varridos
+# por inteiro; nenhum outro campo tem exceção.
+_VERSAO_SEG = re.compile(r"^v?\d{1,3}(?:\.\d{1,3}){3}$", re.I)
+_SEG_ANTES = {"blob", "tree", "tag", "tags", "release", "releases", "download", "downloads", "firmware",
+              "version", "versions", "raw", "archive", "compare"}
+_VERSAO_SLUG = re.compile(r"(?i)((?:^|[-_/])(?:before|after|through|prior-to|up-to|version|versions|until)-|[-_/]v)"
+                          r"\d{1,3}(?:\.\d{1,3}){3}(?=$|[-_./])")
+
+
+def _caminho_sem_versoes(path):
+    segs = path.split("/")
+    out = []
+    for i, seg in enumerate(segs):
+        ant = segs[i - 1].lower() if i else ""
+        if _VERSAO_SEG.match(seg) and (seg[:1] in "vV" or ant in _SEG_ANTES):
+            out.append("versao")
+        else:
+            out.append(_VERSAO_SLUG.sub(lambda m: m.group(1) + "versao", "/" + seg)[1:])
+    return "/".join(out)
+
+
+def _ref_para_varredura(url):
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit(url)
+    except ValueError:
+        return url
+    if u.scheme.lower() not in ("http", "https"):
+        return url
+    return f"{u.scheme}://{u.netloc}{_caminho_sem_versoes(u.path)}?{u.query}#{u.fragment}"
+
+
+def _refs_para_varredura(vulns):
+    out = []
+    for v in vulns:
+        v = dict(v)
+        if isinstance(v.get("refs"), list):
+            v["refs"] = [dict(r, url=_ref_para_varredura(r["url"])) if isinstance(r, dict) and isinstance(r.get("url"), str)
+                         else r for r in v["refs"]]
+        out.append(v)
+    return out
 
 
 def real_ipv4s(text):
@@ -152,7 +178,8 @@ def check_data(d, cfg, markers):
     # E3B: versões afetadas e CPE também trazem números no formato a.b.c.d.
     scan["vulns"] = [{k: v for k, v in x.items() if k not in ("name", "desc", "affected", "cpe")}
                      for x in d.get("vulns") or []]
-    ips = real_ipv4s(json.dumps(_so_hosts(scan), ensure_ascii=False))
+    scan["vulns"] = _refs_para_varredura(scan["vulns"])
+    ips = real_ipv4s(json.dumps(scan, ensure_ascii=False))
     if ips:
         problems.append(f"data.json: IPv4 real fora de iocs[]: {len(set(ips))} endereço(s)")
     return problems

@@ -72,17 +72,32 @@ class PublishedPackage(unittest.TestCase):
         self.assertEqual(vp.real_ipv4s("192.0.2.1 198.51.100.7 203.0.113.9 127.0.0.1 versão 300.1.2.3"), [])
         self.assertEqual(vp.real_ipv4s("contato 45.33.32.156"), ["45.33.32.156"])
 
-    def test_versao_no_caminho_de_url_nao_e_ip_mas_ip_no_host_e(self):
-        """Produção 22/12: referências oficiais com versão no caminho (github.com/x/blob/5.4.3.16/...) reprovavam
-        o pacote. A barreira olha só o host da URL; IP literal no host e IP em texto continuam reprovando."""
-        base = {"vulns": [{"cve": "CVE-2026-0001", "refs": [
-            {"url": "https://github.com/lucee/Lucee/blob/5.4.3.16/core/Admin.cfc#L18", "tags": []},
-            {"url": "https://vuldb.com/vuln/1.5.1.7", "tags": []}]}]}
-        self.assertEqual(vp.real_ipv4s(json.dumps(vp._so_hosts(base))), [])
-        ip_host = {"vulns": [{"cve": "CVE-2026-0001", "refs": [{"url": "http://45.33.32.156/x", "tags": []}]}]}
-        self.assertEqual(vp.real_ipv4s(json.dumps(vp._so_hosts(ip_host))), ["45.33.32.156"])
-        texto = {"news": [{"title": "contato 45.33.32.156", "url": "https://example.org/5.4.3.16"}]}
-        self.assertEqual(vp.real_ipv4s(json.dumps(vp._so_hosts(texto))), ["45.33.32.156"])
+    def _ips(self, refs=None, **extra):
+        d = {"vulns": [{"cve": "CVE-2026-0001", "refs": [{"url": u, "tags": []} for u in refs or []]}], **extra}
+        return vp.real_ipv4s(json.dumps({**d, "vulns": vp._refs_para_varredura(d["vulns"])}))
+
+    def test_versao_em_referencia_oficial_e_aceita(self):
+        """Produção 22/12: versões no caminho das referências do CVE Program reprovavam o pacote."""
+        self.assertEqual(self._ips([
+            "https://github.com/lucee/Lucee/blob/5.4.3.16/core/src/main/cfml/context/Admin.cfc#L18-L36",
+            "https://fw.draytek.com.tw/Vigor2960/Firmware/v1.5.1.7/",
+            "https://www.vulncheck.com/advisories/lucee-before-5.4.4.22-and-6.0-before-6.0.1.1-unauthenticated-rce",
+            "https://github.com/x/y/releases/tag/v2.10.0.1", "https://example.org/download/3.2.1.4/notes"]), [])
+
+    def test_ip_real_em_referencia_continua_reprovando(self):
+        for u in ("http://45.33.32.156/x",                                   # host
+                  "https://example.org/ioc/45.33.32.156/",                     # caminho sem contexto de versão
+                  "https://example.org/a?ip=45.33.32.156",                     # parâmetro
+                  "https://example.org/a#45.33.32.156",                        # fragmento
+                  "https://example.org/blob/5.4.3.16?c2=45.33.32.156",         # versão aceita, IP no parâmetro não
+                  "https://example.org/report-45.33.32.156-iocs"):             # slug sem contexto de versão
+            self.assertEqual(self._ips([u]), ["45.33.32.156"], u)
+
+    def test_excecao_so_vale_para_refs_de_vulnerabilidades(self):
+        url = "https://github.com/x/blob/5.4.3.16/y"
+        self.assertTrue(self._ips(news=[{"title": "t", "url": url}]))                    # outro campo: sem exceção
+        self.assertTrue(self._ips(advisories=[url]))
+        self.assertEqual(self._ips(news=[{"title": "contato 45.33.32.156"}]), ["45.33.32.156"])
 
     def test_external_script_and_unexpected_file_are_caught(self):
         d = self.copy_docs()
