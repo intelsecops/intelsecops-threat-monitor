@@ -263,7 +263,7 @@ def build_public(raw, cfg):
         "iocs": iocs,
         "news": news,
         "ransomware_agg": ransomware_agg,
-        "run": _pick(raw.get("run") or {}, ("event", "schedule", "run_id", "started_at", "generation_id"), set()),
+        "run": _pick(raw.get("run") or {}, ("event", "schedule", "run_id", "origin", "started_at", "generation_id"), set()),
         "config": raw.get("config"),
     }
     assert_public_safe(out)

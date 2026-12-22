@@ -66,11 +66,12 @@ class Workflow(unittest.TestCase):
     def test_redundant_schedule_skips_when_fresh(self):
         self.assertIn('cron: "22,52 * * * *"', WF)
         b = jobs_block("build")
-        self.assertIn("--skip-if-fresh-min 20", b)
+        self.assertIn('SKIP="--dedup-auto"', b)            # RC2: decisão em pipeline.run.politica_dedup
         self.assertIn("if: needs.build.outputs.skipped != 'true'", jobs_block("deploy"))
 
     def test_no_secret_beyond_nvd(self):
-        self.assertEqual(sorted(set(re.findall(r"secrets\.([A-Z_]+)", WF))), ["NVD_API_KEY"])
+        # RC2: MONITOR_PING_URL (opcional; endereço de confirmação do monitor externo, tratado como credencial)
+        self.assertEqual(sorted(set(re.findall(r"secrets\.([A-Z_]+)", WF))), ["MONITOR_PING_URL", "NVD_API_KEY"])
 
 
 class Watchdog(unittest.TestCase):

@@ -1,0 +1,7 @@
+# RC2 — testes essenciais executados em CADA coleta (revisão já aprovada pelo CI completo, ~8 s).
+# Cobrem: política pública, pacote/manifesto, verificação pós-deploy, produção só com stdlib e alertas.
+tests.test_public_policy
+tests.test_package
+tests.test_verify_deploy
+tests.test_s041_stdlib_producao
+tests.test_e3c_recovery_alert

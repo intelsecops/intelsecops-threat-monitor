@@ -47,6 +47,9 @@ def build_status(public, sources, generation_id, run, published, data_sha256):
         "run": run,
         "last_attempt": max(attempts) if attempts else None,
         "last_valid_collection": max(successes) if successes else None,
+        # SEMÂNTICA: a última publicação JÁ VERIFICADA no momento em que ESTE pacote foi construído.
+        # O pacote é montado antes do próprio deploy e da própria verificação; por isso, numa execução
+        # bem-sucedida, aqui aparece a geração ANTERIOR. Não indica falha nem recuperação.
         "last_verified_publication": published,
         "counts_by_state": counts,
         "coverage": {"state": cov, "enabled": len(act), "valid_now": len(ok), "suspended": suspended,

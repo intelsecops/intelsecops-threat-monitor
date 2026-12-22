@@ -10,7 +10,11 @@ Resultados possíveis por job: success | failure | cancelled | skipped | "" (nã
 Sai com 1 quando o alerta é crítico (a execução fica marcada como falha), 0 caso contrário.
 """
 import argparse
+import os
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gha import annotate  # noqa: E402
 
 CODE_REASON = {
     "4": "pacote de recuperação reprovado na verificação (barreira de publicação)",
@@ -50,7 +54,10 @@ def main(argv=None):
     if a.summary:
         with open(a.summary, "a", encoding="utf-8") as fh:
             fh.write(line)
-    print(("::error title=ALERTA CRÍTICO::" if critical else "::notice title=Recuperação::") + msg)
+    if critical:
+        annotate("error", "ALERTA CRÍTICO", msg)
+    else:
+        annotate("notice", "Recuperação", msg)
     return 1 if critical else 0
 
 

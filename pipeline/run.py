@@ -283,6 +283,15 @@ def public_sources(recs, cfg):
     return out
 
 
+KNOWN_ORIGINS = {"agendador-externo"}
+
+
+def run_origin():
+    """Origem do disparo (agendador externo). Só valores conhecidos vão ao público; o resto vira None."""
+    o = (os.environ.get("RUN_ORIGIN") or "").strip()
+    return o if o in KNOWN_ORIGINS else None
+
+
 def generate(cfg, docs, state_dir, out_dir, history_dir, now=None, fetcher=None, trigger="local", run_id=None,
              force=False, markers=(), offline_public=None, attempt=None):
     now = now or datetime.now(timezone.utc)
@@ -313,7 +322,7 @@ def generate(cfg, docs, state_dir, out_dir, history_dir, now=None, fetcher=None,
             raw = {"generated_at": started, "kev_catalog": extra.get("kev_catalog"), "sources": public_sources(recs, cfg),
                    "vulns": vulns, "iocs": iocs, "news": news, "ransomware_agg": extra.get("ransomware_agg"),
                    "run": {"event": trigger, "schedule": os.environ.get("RUN_SCHEDULE") or None, "run_id": run_id,
-                           "started_at": started, "generation_id": gen},
+                           "origin": run_origin(), "started_at": started, "generation_id": gen},
                    "config": {"watchlist": list(cfg["watchlist"].keys()), "kev_days": cfg["kev_days"],
                               "nvd_critical_days": cfg["nvd_critical_days"], "news_days": cfg["news_days"],
                               # CTI-010: recortes declarados das últimas CVEs (não é cobertura global)
@@ -324,7 +333,7 @@ def generate(cfg, docs, state_dir, out_dir, history_dir, now=None, fetcher=None,
                                          "cvss_rule": nvdx.CVSS_RULE}}}
             public = pp.build_public(raw, cfg)          # política + sanitização + barreira final
         finished = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if offline_public is None else started
-        run = {"trigger": trigger, "run_id": run_id, "started_at": started, "finished_at": finished}
+        run = {"trigger": trigger, "run_id": run_id, "origin": run_origin(), "started_at": started, "finished_at": finished}
         published = store.published()
         manifest = pk.build(docs, out_dir, public,
                             lambda sha: pk.build_status(public, recs, gen, run, published, sha))
@@ -374,6 +383,48 @@ def rollback(cfg, docs, state_dir, out_dir, generation_id, now=None, markers=())
     return manifest
 
 
+def evidencia_publicacao_incompleta(store, served_generation=None):
+    """RC2 (item 4.3): `motivo=publicacao_incompleta` só fura a deduplicação com evidência VERIFICÁVEL:
+    (a) existe geração construída e não verificada (o build passou, a publicação não foi confirmada); ou
+    (b) o site serve uma geração diferente da última publicação verificada.
+    Devolve (bool, motivo). O texto recebido no disparo, sozinho, nunca basta."""
+    pub = store.published() or {}
+    cur, _ = store.load_current()
+    if cur and pub.get("generation_id") and cur.get("generation_id") != pub["generation_id"]:
+        return True, f"geração {cur['generation_id']} construída e não verificada"
+    if served_generation and pub.get("generation_id") and served_generation != pub["generation_id"]:
+        return True, f"site serve {served_generation}, publicação verificada é {pub['generation_id']}"
+    if not pub:
+        return True, "sem publicação verificada registrada"
+    return False, "nenhuma evidência de publicação incompleta"
+
+
+def politica_dedup(evento, origem, motivo, store, served_generation=None, minutos=20):
+    """Quem passa pela deduplicação de 20 min (decisão centralizada; o YAML só repassa os parâmetros).
+    - agendamento nativo e agendador externo: deduplicados;
+    - `publicacao_incompleta`: só fura com evidência verificável;
+    - disparo manual (sem origem): nunca bloqueado.
+    Devolve (minutos_de_dedup ou 0, explicação)."""
+    if evento == "schedule":
+        return minutos, "agendamento nativo"
+    if origem == "agendador-externo":
+        if motivo == "publicacao_incompleta":
+            ok, why = evidencia_publicacao_incompleta(store, served_generation)
+            return (0, f"publicação incompleta comprovada: {why}") if ok else (minutos, f"motivo sem evidência: {why}")
+        return minutos, "agendador externo"
+    return 0, "disparo manual"
+
+
+def coleta_valida_nova(store):
+    """RC2 (ajuste 4.1/4.2): a geração atual trouxe COLETA NOVA e válida de vulnerabilidades nesta execução?
+    Uma geração montada só com dados reaproveitados (todas as fontes STALE), um rollback ou uma recuperação
+    NÃO contam: o monitor externo só recebe confirmação quando isto for verdadeiro."""
+    cur, _ = store.load_current()
+    srcs = (cur or {}).get("sources") or {}
+    return any((srcs.get(n) or {}).get("kind") == "ok" and (srcs.get(n) or {}).get("status") in ("LIVE", "EMPTY")
+               for n in VULN_SOURCES)
+
+
 def should_skip(store, minutes):
     """Disparo redundante (E3B, correção do Ghost): decide pela ÚLTIMA PUBLICAÇÃO VERIFICADA — geração e
     idade dos dados publicados —, nunca pela última geração construída. Uma geração recente cujo deploy ou
@@ -406,7 +457,8 @@ def start_recovery(store):
     n = recent_recoveries(store)
     if n >= MAX_RECOVERIES:
         store.audit("recovery_loop_blocked", target=target, recent=n, window_h=RECOVERY_WINDOW_H)
-        print(f"ALERTA CRÍTICO: {n} recuperações nas últimas {RECOVERY_WINDOW_H} h; nova recuperação bloqueada "
+        print(("[simulação] " if os.environ.get("INTELSECOPS_SIMULACAO") == "1" else "")
+              + f"ALERTA CRÍTICO: {n} recuperações nas últimas {RECOVERY_WINDOW_H} h; nova recuperação bloqueada "
               "para evitar ciclo. Intervenção humana necessária.", file=sys.stderr)
         return EXIT_RECOVERY_LOOP
     store.audit("recovery_started", target=target)
@@ -432,6 +484,11 @@ def main(argv=None):
     ap.add_argument("--marker", action="append", default=[])
     ap.add_argument("--skip-if-fresh-min", type=int, default=0,
                     help="disparo redundante: não gera nova geração se a última válida tiver menos de N minutos")
+    ap.add_argument("--dedup-auto", action="store_true",
+                    help="RC2: decide a deduplicação por evento/origem/motivo (RUN_EVENT, RUN_ORIGIN, RUN_MOTIVO)")
+    ap.add_argument("--served-generation", default=os.environ.get("SERVED_GENERATION") or None)
+    ap.add_argument("--check-fresh-only", action="store_true",
+                    help="RC2: verificação antecipada (gate): só informa se a execução seria dispensada; não coleta")
     a = ap.parse_args(argv)
     cfg = load_cfg()
     if a.bootstrap_url:
@@ -445,6 +502,19 @@ def main(argv=None):
         if isinstance(rc, int):
             return rc
         a.rollback = rc
+    if a.dedup_auto and not a.rollback:
+        mins, why = politica_dedup(os.environ.get("RUN_EVENT", ""), os.environ.get("RUN_ORIGIN", ""),
+                                   os.environ.get("RUN_MOTIVO", ""), StateStore(a.state, public_check=pp.assert_public_safe),
+                                   a.served_generation)
+        print(json.dumps({"dedup_min": mins, "politica": why}, ensure_ascii=False), file=sys.stderr)
+        a.skip_if_fresh_min = mins
+    if a.check_fresh_only:
+        if not a.skip_if_fresh_min or not os.path.exists(os.path.join(a.state, "published.json")):
+            print(json.dumps({"skipped": False, "reason": "sem deduplicação aplicável ou sem estado: segue para o build"}, ensure_ascii=False))
+            return EXIT_OK                     # ausência de cache nunca bloqueia uma coleta legítima
+        skip, info = should_skip(StateStore(a.state, public_check=pp.assert_public_safe), a.skip_if_fresh_min)
+        print(json.dumps({"skipped": skip, **info}, ensure_ascii=False))
+        return EXIT_SKIPPED if skip else EXIT_OK
     if a.skip_if_fresh_min and not a.rollback:
         skip, info = should_skip(StateStore(a.state, public_check=pp.assert_public_safe), a.skip_if_fresh_min)
         print(json.dumps({"skipped": skip, **info}, ensure_ascii=False), file=sys.stdout if skip else sys.stderr)
@@ -463,7 +533,9 @@ def main(argv=None):
     except PipelineAbort as e:
         print(str(e), file=sys.stderr)
         return e.code
-    print(json.dumps({"generation_id": m["generation_id"], "arquivos": len(m["files"])}, ensure_ascii=False))
+    fresh = coleta_valida_nova(StateStore(a.state, public_check=pp.assert_public_safe)) if not a.rollback else False
+    print(json.dumps({"generation_id": m["generation_id"], "arquivos": len(m["files"]), "coleta_valida_nova": fresh},
+                     ensure_ascii=False))
     return EXIT_OK
 
 

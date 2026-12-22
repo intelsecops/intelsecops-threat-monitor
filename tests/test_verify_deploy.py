@@ -9,6 +9,8 @@ import tempfile
 import threading
 import unittest
 
+os.environ["INTELSECOPS_SIMULACAO"] = "1"   # simula falhas de verificação: nada de anotações no Actions
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 sys.path.insert(0, os.path.join(ROOT, "ops"))
