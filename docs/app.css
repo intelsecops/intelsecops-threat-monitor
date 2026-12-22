@@ -1018,7 +1018,7 @@ body.printview .br-logo{background:#0A1220;border-radius:10px;padding:8px 12px}
  .ft-tgl{display:flex;width:100%;justify-content:space-between;margin:0 0 10px}
  .ft-tgl[aria-expanded="true"] .ico:last-child{transform:rotate(180deg)}
  .ftc:not(.open){display:none}
- .kl{hyphens:auto;overflow-wrap:anywhere}
+ .kl{hyphens:auto;overflow-wrap:break-word;word-break:normal}   /* quebra só entre palavras; palavra inteira só se não couber sozinha */
 }
 /* Entrega 4 — ajustes de transbordamento (testes check_entrega4) */
 .br-band{flex-wrap:wrap}

@@ -93,6 +93,18 @@ class FusaoConservadora(unittest.TestCase):
         self.assertFalse(ce._mesmo({"vendor": "Acme", "product": "Widget"}, {"vendor": "Acme Labs", "product": "Widget"}))
 
 
+class AjustesPosPublicacao(unittest.TestCase):
+    def test_kev_e_enriquecido_primeiro(self):
+        vs = [{"cve": "N1", "_src": "NIST NVD", "vendor": "x"}, {"cve": "N2", "_src": "NIST NVD"},
+              {"cve": "K1", "_src": "CISA KEV", "vendor": "y", "kev": True}, {"cve": "K2", "_src": "CISA KEV", "kev": True}]
+        self.assertEqual(R.ordem_enriquecimento(vs), ["K2", "K1", "N2", "N1"])
+
+    def test_menu_oculta_iocs_sem_fonte_e_briefing_sem_p1(self):
+        js = open(os.path.join(ROOT, "docs", "app.js"), encoding="utf-8").read()
+        self.assertIn("(!ioc.length||groupSuspended(ioc))", js)
+        self.assertIn("Nenhuma vulnerabilidade P1 do CISA KEV no período", js)
+
+
 class PrioridadeV1(unittest.TestCase):
     p = staticmethod(lambda **v: prioridade(v)[0])
 

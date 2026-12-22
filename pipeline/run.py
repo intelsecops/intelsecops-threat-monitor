@@ -213,7 +213,7 @@ def enrich_cve_program(cfg, now, fetcher, vulns, recs, cve_state):
     fetcher.current_source = "CVE Program"
     http = fetcher.compat(retries=ct.contract("CVE Program").retries)
     # prioridade: sem fabricante primeiro, depois as demais (todas entram; o limite só vale para leituras novas)
-    cves = sorted((v["cve"] for v in vulns), key=lambda c: 0 if not next(v for v in vulns if v["cve"] == c).get("vendor") else 1)
+    cves = ordem_enriquecimento(vulns)
     c, mode = ct.contract("CVE Program"), ct.authorization(cfg, "CVE Program")["mode"]
     try:
         regs, cache, st = cve_enrich.fetch_records(lambda u: http(u), cves, prev=cve_state.get("prev"), now=now)
@@ -556,6 +556,15 @@ def politica_dedup(evento, origem, motivo, store, served_generation=None, minuto
             return (0, f"publicação incompleta comprovada: {why}") if ok else (minutos, f"motivo sem evidência: {why}")
         return minutos, "agendador externo"
     return 0, "disparo manual"
+
+
+def ordem_enriquecimento(vulns):
+    """Ordem de leitura dos CVE Records (cota por coleta): KEV primeiro (a prioridade operacional depende do SSVC),
+    depois as sem fabricante, depois as demais; estável dentro de cada grupo."""
+    por = {}
+    for v in vulns:
+        por.setdefault(v["cve"], v)
+    return sorted(por, key=lambda c: (not (por[c].get("_src") == "CISA KEV" or por[c].get("kev")), bool(por[c].get("vendor"))))
 
 
 def coleta_valida_nova(store):
