@@ -1108,3 +1108,7 @@ body.printview .br-logo{background:#0A1220;border-radius:10px;padding:8px 12px}
 /* E4: item de menu fora do escopo (atributo hidden) não pode reaparecer por regra de display */
 .nlink[hidden],[data-v][hidden]{display:none!important}
 .origin-banner{margin:.5rem 1rem 0;padding:.55rem .8rem;border-radius:.6rem;border:1px dashed var(--line,#8aa);font-size:.86rem;line-height:1.4;background:rgba(240,180,40,.10)}
+/* Pós-publicação 22/12: rótulos dos indicadores no celular sem quebra no meio da palavra (cartões de 2 colunas) */
+@media (max-width:420px){
+ .kpi2 .kl{font-size:13.5px;line-height:1.2;padding-left:38px;padding-right:8px;overflow-wrap:break-word;word-break:normal;hyphens:auto}
+}
