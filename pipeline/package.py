@@ -5,8 +5,10 @@ pela política, o status.json leve e o manifest.json com SHA-256 de cada arquivo
 da geração. A verificação roda ops/verify_public.py no pacote inteiro e confere o manifesto.
 Qualquer falha impede a publicação.
 """
+from . import coverage
 import hashlib
 import json
+import re
 import os
 import shutil
 import sys
@@ -16,6 +18,14 @@ from . import PIPELINE_VERSION, STATUS_SCHEMA
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC = ["index.html", "app.js", "app.css", "curated.json"]
 GENERATED = ["data.json", "status.json"]
+
+
+def _ts(v):
+    from datetime import datetime, timezone
+    try:
+        return datetime.strptime(v, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
 
 
 def _sha(path):
@@ -28,6 +38,12 @@ def static_files(docs):
 
 
 def build_status(public, sources, generation_id, run, published, data_sha256):
+    # E4 (correção obrigatória 8.1): com a apresentação pública que oculta suspensas, o status.json usa
+    # EXATAMENTE as fontes que o data.json publica — mesma lista, mesmas contagens. O estado interno (auditoria)
+    # continua com todas; nada de motivos ou pendências administrativas sai no pacote público.
+    hidden = bool((public.get("presentation") or {}).get("suspended_hidden"))
+    if hidden:
+        sources = {n: s for n, s in sources.items() if n in (public.get("sources") or {})}
     act = {n: s for n, s in sources.items() if s.get("status") != "SUSPENDED"}
     counts = {}
     for s in sources.values():
@@ -36,7 +52,10 @@ def build_status(public, sources, generation_id, run, published, data_sha256):
     attempts = [s.get("last_attempt") for s in act.values() if s.get("last_attempt")]
     successes = [s.get("last_success") for s in act.values() if s.get("last_success")]
     suspended = len(sources) - len(act)
-    cov = "indisponível" if not ok else "completa" if len(ok) == len(act) and not suspended else "parcial"
+    # COV-001: semântica única em pipeline/coverage.py (igual à interface); suspensas nunca rebaixam a saúde operacional
+    cs = coverage.summarize(sources, _ts(public.get("generated_at")))
+    cov = cs["state"]
+    abr = "completa" if not suspended else "limitada"
     return {
         "status_schema": STATUS_SCHEMA,
         "pipeline_version": PIPELINE_VERSION,
@@ -52,16 +71,24 @@ def build_status(public, sources, generation_id, run, published, data_sha256):
         # bem-sucedida, aqui aparece a geração ANTERIOR. Não indica falha nem recuperação.
         "last_verified_publication": published,
         "counts_by_state": counts,
-        "coverage": {"state": cov, "enabled": len(act), "valid_now": len(ok), "suspended": suspended,
-                     "note": None if cov == "completa" else
-                     "Cobertura parcial: há fonte habilitada sem coleta válida e/ou fontes suspensas por política."},
+        "coverage": {"schema": coverage.SCHEMA, "state": cov, "code": cs["code"],
+                     "enabled": len(act), "valid_now": len(ok), "suspended": suspended,
+                     "operational": {"state": cov, "code": cs["code"], "in_date": cs["in_date"], "enabled": cs["enabled"],
+                                     "counts": cs["counts"]},
+                     "scope": ({"state": "fontes ativas", "enabled": len(act)} if hidden else
+                               {"state": abr, "enabled": len(act), "registered": len(sources), "suspended": suspended}),
+                     "note": (f"Cobertura operacional {cov}: {cs['in_date']} de {cs['enabled']} fontes habilitadas em dia"
+                              + ("." if hidden else f"; abrangência: {len(act)} de {len(sources)} fontes habilitadas"
+                                 + (f" ({suspended} suspensas por política)" if suspended else "") + "."))},
         "sources": {n: {k: s.get(k) for k in ("status", "auth", "last_attempt", "last_success", "fails",
                                                 "next_due", "kind")} for n, s in sources.items()},
         "integrity": {"data_sha256": data_sha256, "manifest": "manifest.json"},
+        **({"presentation": public["presentation"]} if public.get("presentation") else {}),
+        **({"data_origin": public["data_origin"]} if public.get("data_origin") else {}),
     }
 
 
-def build(docs, out, public, status_builder):
+def build(docs, out, public, status_builder, extra_files=None):
     """Monta o pacote em `out` (apagado e recriado). Devolve o manifesto."""
     if os.path.exists(out):
         shutil.rmtree(out)
@@ -77,6 +104,12 @@ def build(docs, out, public, status_builder):
     with open(os.path.join(out, "data.json"), "w", encoding="utf-8") as fh:
         fh.write(data_text)
     data_sha = hashlib.sha256(data_text.encode()).hexdigest()
+    # E4: catálogos auxiliares (ex.: attack.json) entram no MESMO pacote, manifesto e verificação
+    for rel, obj in sorted((extra_files or {}).items()):
+        if not re.fullmatch(r"[a-z0-9_-]+\.json", rel):
+            raise ValueError(f"nome de catálogo inválido: {rel}")
+        with open(os.path.join(out, rel), "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
     status = status_builder(data_sha)
     with open(os.path.join(out, "status.json"), "w", encoding="utf-8") as fh:
         json.dump(status, fh, ensure_ascii=False, separators=(",", ":"))

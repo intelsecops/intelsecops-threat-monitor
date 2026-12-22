@@ -70,7 +70,11 @@ class Success(Base):
         self.assertEqual(st["generation_id"], m["generation_id"])
         self.assertEqual(data["run"]["generation_id"], m["generation_id"])
         self.assertEqual(st["counts_by_state"], {"LIVE": 4, "SUSPENDED": 17})
-        self.assertEqual(st["coverage"]["state"], "parcial")      # 17 fontes suspensas
+        # COV-001: suspensas não rebaixam a cobertura operacional; aparecem na abrangência
+        self.assertEqual(st["coverage"]["state"], "completa")
+        self.assertEqual(st["coverage"]["operational"]["state"], "completa")
+        self.assertEqual(st["coverage"]["scope"]["state"], "limitada")
+        self.assertEqual(st["coverage"]["scope"]["suspended"], 17)
         self.assertEqual(st["run"]["trigger"], "schedule")
         self.assertIsNone(st["last_verified_publication"])        # nada verificado ainda; sem dependência circular
         self.assertEqual(len(data["vulns"]), 7)

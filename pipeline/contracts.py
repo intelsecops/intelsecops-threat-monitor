@@ -6,7 +6,7 @@ campos obrigatórios por item e janela temporal. A autorização vem SEMPRE da p
 (collector/config.json → publication.sources), nunca do contrato.
 
 Frequências (documentação oficial de cada fonte verificada):
-Frequências aprovadas pelo Ghost na E3C (configuração inicial; desatualização = 3 ciclos):
+Frequências aprovadas na revisão na E3C (configuração inicial; desatualização = 3 ciclos):
 - CISA KEV: atualizado em dias úteis; consulta a cada 30 min (consulta condicional ETag/Last-Modified).
 - NIST NVD: 5 req/30 s sem chave; consulta a cada 60 min, com paginação e pausa (sujeito às orientações da API).
 - FIRST EPSS: escores diários; consulta a cada 24 h (ou quando surgirem CVEs novas).
@@ -69,6 +69,16 @@ CONTRACTS = {c.name: c for c in [
     *[_c(n, "Notícia / blog de fornecedor", "RSS", 60, required=("title", "link"), window_days=7) for n in RSS_NEWS],
     _c("FortiGuard PSIRT", "PSIRT", "RSS", 60, required=("title", "link"), window_days=7),
     *[_c(n, "Nacional", "RSS", 60, required=("title", "link"), window_days=7) for n in RSS_NATIONAL],
+    # Entrega 3 (Sprint 04.2): registro oficial como ENRIQUECIMENTO das CVEs já coletadas (cache de 24 h por CVE)
+    _c("CVE Program", "Vulnerabilidade (registro oficial)", "JSON (cvelistV5)", 30, timeout_s=30, retries=1,
+       required=("cve",), official_url="https://www.cve.org/", notes="enriquecimento; desligado sem autorização"),
+    _c("GitHub Advisory Database", "Vulnerabilidade (ecossistemas)", "API REST", 60, timeout_s=30, retries=1,
+       required=("id",), official_url="https://github.com/advisories", notes="CC BY 4.0; correlação por CVE"),
+    _c("MITRE ATT&CK", "Referência (atores e técnicas)", "STIX 2.1 (attack-stix-data)", 1440, timeout_s=120, retries=1,
+       expire=60 * 24 * 200, required=("groups",), official_url="https://attack.mitre.org/",
+       notes="licença MITRE ATT&CK (uso comercial com aviso); catálogo versionado, consulta diária"),
+    _c("CERT-EU", "Aviso oficial", "RSS", 60, max_age=180, timeout_s=30, retries=1, required=("title", "link"), window_days=14,
+       official_url="https://cert.europa.eu/publications/security-advisories", notes="CC BY 4.0; título e link"),
 ]}
 
 

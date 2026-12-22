@@ -27,6 +27,10 @@ import public_policy as pp  # noqa: E402
 from pipeline import PIPELINE_VERSION  # noqa: E402
 from pipeline import contracts as ct  # noqa: E402
 from pipeline import nvd as nvdx  # noqa: E402
+from pipeline import cve_enrich  # noqa: E402
+from pipeline import lente  # noqa: E402
+from pipeline import new_sources as ns  # noqa: E402
+from pipeline import attack as atk  # noqa: E402
 from pipeline import dedup as dd  # noqa: E402
 from pipeline import package as pk  # noqa: E402
 from pipeline import quality as q  # noqa: E402
@@ -160,6 +164,29 @@ def collect(cfg, now, fetcher, prev_public, prev_sources, force=False):
     # avisos e notícias (só as autorizadas são consultadas; suspensas viram SUSPENDED sem rede)
     for feed in cfg.get("rss", []):
         handle(feed["name"], C.rss(feed), "news")
+    # E4: coletores novos integrados — rodam SÓ quando a fonte está registrada na política. A configuração de
+    # produção não as registra (produção inalterada até a ativação autorizada); a prévia registra.
+    registered = cfg.get("publication", {}).get("sources", {})
+    if "CERT-EU" in registered:
+        def cert_eu():
+            txt = C.http(ns.CERT_EU_RSS, raw=True)
+            txt = txt.decode("utf-8", "replace") if isinstance(txt, bytes) else txt
+            out = []
+            for e in ns.parse_rss(txt):
+                it = ns.normalize_cert_eu(e)
+                if it and it.get("url") and it.get("title"):
+                    out.append({"title": it["title"], "date": it.get("published"), "feed": "CERT-EU", "summary": "",
+                                "link": it["url"], "kind": "news", "cves": it.get("cves") or []})
+            return C.tag(out, "CERT-EU")
+        handle("CERT-EU", cert_eu, "news")
+    if "GitHub Advisory Database" in registered:
+        handle("GitHub Advisory Database",
+               lambda: C.tag(ns.fetch_ghsa(lambda u: C.http(u), limite=50)["items"], "GitHub Advisory Database"), "ghsa")
+    if "MITRE ATT&CK" in registered:            # catálogo versionado: consulta diária, último válido reaproveitado
+        def attack():
+            return [atk.extrair(C.http(atk.ATTACK_URL, timeout=120))]
+        handle("MITRE ATT&CK", attack, "_attack")
+        extra["attack"] = (items.get("MITRE ATT&CK") or [None])[0] if recs["MITRE ATT&CK"].get("kind") == "ok" else None
     rfn = lambda n, attr: getattr(RC, attr) if RC is not None and hasattr(RC, attr) else _NotIntegrated(n)  # noqa: E731
     for name, attr, key in (("abuse.ch ThreatFox", "threatfox", "iocs"), ("abuse.ch URLhaus", "urlhaus", "iocs"),
                             ("abuse.ch MalwareBazaar", "bazaar", "iocs"), ("AlienVault OTX", "otx", "news"),
@@ -174,11 +201,97 @@ def collect(cfg, now, fetcher, prev_public, prev_sources, force=False):
     return recs, items, extra
 
 
+def enrich_cve_program(cfg, now, fetcher, vulns, recs, cve_state):
+    """Entrega 3: CVE Record (container CNA/ADP) como fonte primária de fabricante, produto, versões e CVSS.
+    Desligado enquanto o CVE Program estiver suspenso na política (padrão). Uma falha nunca derruba a geração;
+    sem registro, o que veio do KEV/NVD fica como estava. `cve_state` = {"prev": cache, "new": None}."""
+    if cve_state is None or not vulns or ct.authorization(cfg, "CVE Program")["mode"] == "suspended":
+        return
+    fetcher.current_source = "CVE Program"
+    http = fetcher.compat(retries=ct.contract("CVE Program").retries)
+    # prioridade: sem fabricante primeiro, depois as demais (todas entram; o limite só vale para leituras novas)
+    cves = sorted((v["cve"] for v in vulns), key=lambda c: 0 if not next(v for v in vulns if v["cve"] == c).get("vendor") else 1)
+    c, mode = ct.contract("CVE Program"), ct.authorization(cfg, "CVE Program")["mode"]
+    try:
+        regs, cache, st = cve_enrich.fetch_records(lambda u: http(u), cves, prev=cve_state.get("prev"), now=now)
+        outcome = {"items": list(regs.values())} if regs else {"error": FetchError("empty", "nenhum CVE Record lido")}
+    except Exception as e:  # noqa: BLE001
+        regs, cache, st = {}, cve_state.get("prev") or {}, None
+        outcome = {"error": FetchError("parse", redact(f"{type(e).__name__}: {e}"))}
+    cve_state["new"] = cache
+    for v in vulns:
+        cve_enrich.mesclar(v, regs.get(v["cve"]))
+        if regs.get(v["cve"]) and "CVE Program" not in v["prov"]:
+            v["prov"].append("CVE Program")
+    rec, _, _ = q.classify(c, mode, now, None, outcome)
+    rec["auth_label"] = ct.authorization(cfg, "CVE Program")["label"]
+    if st:
+        rec["enrichment"] = st
+    if "error" in outcome:
+        rec["error"] = redact(str(outcome["error"]))
+    recs["CVE Program"] = rec
+
+
+def _curados(docs):
+    try:
+        return json.load(open(os.path.join(docs, "curated.json"), encoding="utf-8")).get("actors") or []
+    except (OSError, ValueError):
+        return []
+
+
+def enrich_ghsa(vulns, ghsa_items, rec=None):
+    """E4/RC-01: GHSA como ENRIQUECIMENTO das CVEs já monitoradas (decisão da revisão). Pacotes afetados e versões
+    corrigidas somados aos produtos da CVE (fusão conservadora, nada sobrescrito). Avisos sem CVE monitorada NÃO
+    são incorporados — o escopo é medido e publicado (`escopo`), nunca apresentado como cobertura completa."""
+    por_cve, sem_cve = {}, 0
+    for it in ghsa_items:
+        if not it.get("cves"):
+            sem_cve += 1
+        for c in it.get("cves") or []:
+            por_cve.setdefault(c, []).append(it)
+    monitoradas = {v["cve"] for v in vulns}
+    st = {"recebidos": (rec or {}).get("received", len(ghsa_items)), "validos": len(ghsa_items), "cves_correlacionadas": 0,
+          "produtos_enriquecidos": 0, "versoes_corrigidas": 0,
+          "sem_correspondencia": sum(1 for it in ghsa_items if it.get("cves") and not set(it["cves"]) & monitoradas),
+          "exclusivos_nao_incorporados": sem_cve}
+    for v in vulns:
+        its = por_cve.get(v["cve"], [])
+        if its:
+            st["cves_correlacionadas"] += 1
+        for it in its:
+            for a in it.get("affected") or []:
+                lst = v.get("affected") or []
+                alvo = next((x for x in lst if "GitHub Advisory Database" not in (x.get("sources") or [])
+                             and cve_enrich._mesmo(x, a)), None)
+                if alvo is None:
+                    lst.append(dict(a, sources=[a.get("source", "GitHub Advisory Database")]))
+                    st["produtos_enriquecidos"] += 1
+                    st["versoes_corrigidas"] += 1 if a.get("fixed") else 0
+                else:
+                    if "GitHub Advisory Database" not in alvo.setdefault("sources", [alvo.get("source")]):
+                        alvo["sources"].append("GitHub Advisory Database")
+                        st["produtos_enriquecidos"] += 1
+                    if not alvo.get("fixed") and a.get("fixed"):
+                        alvo["fixed"] = a["fixed"]
+                        st["versoes_corrigidas"] += 1
+                v["affected"] = lst
+                v["affected_total"] = max(v.get("affected_total") or 0, len(lst))
+            if "GitHub Advisory Database" not in v["prov"]:
+                v["prov"].append("GitHub Advisory Database")
+            v.setdefault("advisories", [])
+            if it.get("url") and it["url"] not in v["advisories"]:
+                v["advisories"].append(it["url"])
+    if rec is not None:
+        rec["escopo"] = dict(st, nota="enriquecimento das CVEs já monitoradas; avisos exclusivos do GHSA não são "
+                                     "incorporados nesta versão (evolução futura)")
+    return st
+
+
 def nvdx_fields():
     return ("pub", "mod", "nvd_status", "cvss", "cvss_ver", "cvss_by", "cvss_all", "affected", "cpe", "refs", "cwe")
 
 
-def enrich(cfg, now, fetcher, recs, items, prev_public, prev_sources, force=False):
+def enrich(cfg, now, fetcher, recs, items, prev_public, prev_sources, force=False, cve_state=None):
     C = _collector()
     vulns, dups = dd.merge_vulns(items.get("CISA KEV"), items.get("NIST NVD"))
     kev_cves = [v["cve"] for v in vulns if v.get("_src") == "CISA KEV"]
@@ -208,6 +321,8 @@ def enrich(cfg, now, fetcher, recs, items, prev_public, prev_sources, force=Fals
         else:
             v.update({"vendor": v.get("vendor") or "", "product": v.get("product") or "", "kev": v.get("kev"),
                       "exp": "Não confirmada", "patch": "Ver fabricante", "name": v.get("name") or (v.get("desc") or "")[:120]})
+    enrich_cve_program(cfg, now, fetcher, vulns, recs, cve_state)
+    enrich_ghsa(vulns, items.get("GitHub Advisory Database") or [], recs.get("GitHub Advisory Database"))
     # EPSS
     c, auth = ct.contract("FIRST EPSS"), ct.authorization(cfg, "FIRST EPSS")
     cves = [v["cve"] for v in vulns]
@@ -242,11 +357,13 @@ def enrich(cfg, now, fetcher, recs, items, prev_public, prev_sources, force=Fals
             if "FIRST EPSS" not in v["prov"]:
                 v["prov"].append("FIRST EPSS")
         v["watch"] = C.watch_hits(" ".join(str(v.get(k) or "") for k in ("vendor", "product", "name", "desc")))
-        v["fprov"] = nvdx.provenance(v, v.get("_src"))
+        v["fprov"] = {**nvdx.provenance(v, v.get("_src")), **cve_enrich.fprov(v)}
+        v["lente"] = lente.classificar_vuln(v)          # E3: classificação Brasil/Telecom (critério publicado)
     news_all = []
     for f in cfg.get("rss", []):
         news_all += items.get(f["name"]) or []
     news_all += items.get("AlienVault OTX") or []
+    news_all += items.get("CERT-EU") or []
     news, ndups = dd.dedup(news_all, dd.news_key)
     for n in news:
         full = pp.source_mode(cfg, n.get("_src", "")) == "full"
@@ -255,6 +372,7 @@ def enrich(cfg, now, fetcher, recs, items, prev_public, prev_sources, force=Fals
         n["telecom"] = bool(C.kw_hit(txt, cfg["telecom_keywords"]))
         n["watch"] = C.watch_hits(txt)
         n["cats"] = [k for k, words in cfg["categories"].items() if C.kw_hit(txt, words)]
+        n["lente"] = lente.classificar_aviso(n)
     news.sort(key=lambda x: x.get("date") or "", reverse=True)
     iocs, idups = dd.dedup(sum((items.get(n) or [] for n in ("abuse.ch ThreatFox", "abuse.ch URLhaus",
                                                              "abuse.ch MalwareBazaar")), []), dd.ioc_key)
@@ -279,6 +397,9 @@ def public_sources(recs, cfg):
         r.setdefault("count", 0)
         r["fetched_at"] = r.get("last_success")   # compatibilidade com a interface (idade da coleta válida)
         r.setdefault("url", urls.get(n))
+        o = ((cfg.get("publication") or {}).get("data_origin") or {}).get("fontes", {}).get(n)
+        if o and r.get("kind") == "ok":           # coletado NESTA geração a partir de resposta gravada
+            r["origin"] = o
         out[n] = {k: v for k, v in r.items() if k in keep}
     return out
 
@@ -307,6 +428,8 @@ def generate(cfg, docs, state_dir, out_dir, history_dir, now=None, fetcher=None,
         prev_public = (prev or {}).get("public") or {}
         prev_sources = (prev or {}).get("sources") or {}
         fetcher = fetcher or Fetcher(cache=dict((prev or {}).get("fetch_cache") or {}))
+        cve_state = {}
+        catalogo = None
         if offline_public is not None:
             public = offline_public
             recs = {n: dict(s) for n, s in (public.get("sources") or {}).items()}
@@ -314,7 +437,8 @@ def generate(cfg, docs, state_dir, out_dir, history_dir, now=None, fetcher=None,
                 s.setdefault("auth", ct.authorization(cfg, n)["mode"])
         else:
             recs, items, extra = collect(cfg, now, fetcher, prev_public, prev_sources, force)
-            vulns, news, iocs, dups = enrich(cfg, now, fetcher, recs, items, prev_public, prev_sources, force)
+            cve_state = {"prev": (prev or {}).get("cve_cache") or {}, "new": None}
+            vulns, news, iocs, dups = enrich(cfg, now, fetcher, recs, items, prev_public, prev_sources, force, cve_state)
             log["duplicates_removed"] = dups
             usable = [n for n in VULN_SOURCES if recs.get(n, {}).get("status") in ("LIVE", "EMPTY", "DEGRADED", "STALE")]
             if not usable:
@@ -331,17 +455,30 @@ def generate(cfg, docs, state_dir, out_dir, history_dir, now=None, fetcher=None,
                                          "mod_min_cvss": nvdx.MOD_MIN_SCORE,
                                          "truncated": bool((extra.get("nvd_recent") or {}).get("truncated")),
                                          "cvss_rule": nvdx.CVSS_RULE}}}
+            if (cfg.get("publication") or {}).get("data_origin"):
+                raw["data_origin"] = cfg["publication"]["data_origin"]
+            catalogo = extra.get("attack") or (prev or {}).get("attack_catalog")
             public = pp.build_public(raw, cfg)          # política + sanitização + barreira final
+            if catalogo and ct.authorization(cfg, "MITRE ATT&CK")["mode"] != "suspended":
+                catalogo = dict(catalogo, vinculos_curadoria=atk.vincular(_curados(docs), catalogo))
+                public["catalogs"] = {"attack": "attack.json"}
+                pp.assert_public_safe(public)
+            else:
+                catalogo = None
         finished = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if offline_public is None else started
         run = {"trigger": trigger, "run_id": run_id, "origin": run_origin(), "started_at": started, "finished_at": finished}
         published = store.published()
         manifest = pk.build(docs, out_dir, public,
-                            lambda sha: pk.build_status(public, recs, gen, run, published, sha))
+                            lambda sha: pk.build_status(public, recs, gen, run, published, sha),
+                            extra_files={"attack.json": catalogo} if catalogo else None)
         probs = pk.verify_package(out_dir, cfg, markers)
         if probs:
             raise PipelineAbort(EXIT_INVALID, "pacote reprovado: " + "; ".join(probs[:5]))
         store.save({"generation_id": gen, "generated_at": public.get("generated_at"), "sources": recs,
-                    "fetch_cache": fetcher.cache, "public": public, "pipeline_version": PIPELINE_VERSION})
+                    "fetch_cache": fetcher.cache, "public": public, "pipeline_version": PIPELINE_VERSION,
+                    "cve_cache": (cve_state.get("new") if offline_public is None and cve_state.get("new") is not None
+                                  else (prev or {}).get("cve_cache") or {}),
+                    "attack_catalog": catalogo or (prev or {}).get("attack_catalog")})
         if history_dir:
             History(history_dir).record(public, now.date(), gen)
         log.update(result="ok", finished_at=finished, files=len(manifest["files"]),
@@ -373,9 +510,15 @@ def rollback(cfg, docs, state_dir, out_dir, generation_id, now=None, markers=())
         raise refuse("snapshot de outra versão da política pública")
     run = {"trigger": "rollback", "run_id": None, "started_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
            "finished_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "restored_generation": generation_id}
+    cat = None
+    if (snap["public"].get("catalogs") or {}).get("attack"):       # E4: recuperação inclui os catálogos
+        cat = snap.get("attack_catalog")
+        if not cat:
+            raise refuse("snapshot declara attack.json mas não guarda o catálogo")
     manifest = pk.build(docs, out_dir, snap["public"],
                         lambda sha: pk.build_status(snap["public"], snap["sources"], generation_id, run,
-                                                    store.published(), sha))
+                                                    store.published(), sha),
+                        extra_files={"attack.json": cat} if cat else None)
     probs = pk.verify_package(out_dir, cfg, markers)
     if probs:
         raise refuse("; ".join(probs[:5]))
@@ -426,7 +569,7 @@ def coleta_valida_nova(store):
 
 
 def should_skip(store, minutes):
-    """Disparo redundante (E3B, correção do Ghost): decide pela ÚLTIMA PUBLICAÇÃO VERIFICADA — geração e
+    """Disparo redundante (E3B, correção da revisão): decide pela ÚLTIMA PUBLICAÇÃO VERIFICADA — geração e
     idade dos dados publicados —, nunca pela última geração construída. Uma geração recente cujo deploy ou
     cuja verificação falhou não impede o disparo redundante: o site continua desatualizado."""
     gen, age = published_freshness(store)
