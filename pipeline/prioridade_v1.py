@@ -1,9 +1,10 @@
-"""Proposta (NÃO ATIVA) — prioridade operacional v1, separada da severidade técnica. RC-01: casos residuais da
-revisão corrigidos e correspondência com as referências P1–P4 (decisão de revisão).
+"""Prioridade operacional v1 (SSVC + EPSS), separada da severidade técnica. Ativa só com
+publication.prioritization = "v1".
 
 Insumos: exploração confirmada (CISA KEV ou SSVC "active"), uso em ransomware, SSVC (automatizável, impacto
 técnico), EPSS em percentil, CVSS e contexto (telecom/borda). Regras de ouro:
-  - sinal desconhecido continua desconhecido: EPSS ou SSVC ausentes NUNCA rebaixam;
+  - sinal desconhecido continua desconhecido: EPSS ou SSVC ausentes NUNCA rebaixam; SSVC parcial sem
+    "exploitation" = exploração DESCONHECIDA (nunca lida como "sem exploração");
   - estar no KEV não leva automaticamente ao topo (P1 exige ransomware ou automatizável + impacto total);
   - a severidade técnica (CVSS) é sempre mostrada à parte, inclusive em CVE crítica recém-publicada;
   - nenhuma justificativa contraditória (ex.: "prova de conceito" junto de "sem sinal de exploração").
@@ -11,10 +12,14 @@ técnico), EPSS em percentil, CVSS e contexto (telecom/borda). Regras de ouro:
 Faixas (rótulo P mantido, descrição compreensível):
   P1  Ação imediata     explorada + (ransomware | automatizável com impacto total)
   P2  Alta              explorada (KEV/SSVC) | EPSS ≥ percentil 95
-  P3  Avaliar           CVSS ≥ 9 com qualquer sinal ausente/parcial | CVSS ≥ 7 sem EPSS e sem exploração SSVC |
-                        CVSS ≥ 7 com sinais de exploração ainda indisponíveis | prova de conceito com CVSS ≥ 7 |
+  P3  Avaliar           CVSS ≥ 9 com EPSS ou exploração desconhecidos |
+                        CVSS ≥ 7 com exploração desconhecida e automatizável OU impacto total (qualquer EPSS) |
+                        CVSS ≥ 7 sem EPSS e com exploração desconhecida | prova de conceito com CVSS ≥ 7 |
                         EPSS ≥ percentil 80 | telecom/borda com CVSS ≥ 7
-  P4  Monitorar         sinais conhecidos e baixos, ou gravidade técnica abaixo de 7
+  P4  Monitorar         sinais conhecidos e baixos, ou gravidade técnica abaixo de 7. EPSS ausente com SSVC
+                        "exploitation: none" e CVSS 7–8,9 fica em P4, com o EPSS declarado como indisponível.
+Ordenação dentro de cada faixa: gravidade (CVSS) decrescente, depois EPSS decrescente; valor ausente vai depois
+dos valores conhecidos da mesma faixa e é declarado em "sinais indisponíveis".
 """
 
 FAIXAS = {"P1": "Ação imediata", "P2": "Alta", "P3": "Avaliar", "P4": "Monitorar"}
@@ -34,7 +39,9 @@ def prioridade(v):
     pct, cvss, kev = v.get("pct"), v.get("cvss"), v.get("kev")
     rw = v.get("ransomware") == "Known"
     sev = severidade(v)
-    desconhecido = [n for n, x in (("EPSS", pct), ("SSVC", ss or None), ("CVSS", cvss)) if x is None]
+    exp_desconhecida = exp not in ("none", "poc", "active")    # ausente ou parcial = DESCONHECIDA, nunca "sem exploração"
+    desconhecido = [n for n, x in (("EPSS", pct), ("exploração (SSVC)", None if exp_desconhecida else exp),
+                                   ("CVSS", cvss)) if x is None]
     sev_txt = f"gravidade {sev.lower()} (CVSS {cvss:.1f})".replace(".", ",") if sev else "gravidade ainda não avaliada"
 
     def r(p, mot):
@@ -63,14 +70,19 @@ def prioridade(v):
         return r("P4", ["prova de conceito pública (SSVC)", sev_txt + "; monitorar mudança de exploração"])
     if pct is not None and pct >= 0.80:
         return r("P3", [f"probabilidade de exploração no percentil {pct * 100:.0f} (EPSS)", sev_txt])
-    # Informação ausente ou parcial NUNCA rebaixa. SSVC só com "automatable" (sem exploração) conta como ausente.
-    faltam = [n for n, x in (("EPSS", pct), ("exploração no SSVC", exp or None)) if x is None]
-    if (cvss or 0) >= 9 and faltam or (cvss or 0) >= 7 and pct is None and not exp:
-        det = " e ".join(faltam) if faltam else "EPSS"
-        mot = [sev_txt, f"sinais de exploração ainda indisponíveis ({det}) — reavaliar quando publicados"]
-        if auto == "yes":
-            mot.append("explorável de forma automatizada (SSVC)")
-        return r("P3", mot)
+    # Informação ausente ou parcial NUNCA rebaixa (pisos P3):
+    #  (a) CVSS ≥ 9 com EPSS ou exploração desconhecidos;
+    #  (b) CVSS ≥ 7, exploração desconhecida e indicação de automatização OU impacto total (qualquer EPSS);
+    #  (c) CVSS ≥ 7 sem EPSS e com exploração desconhecida.
+    # EPSS ausente com exploração "none" registrada pelo SSVC (avaliação real, não ausência): P3 só se CVSS ≥ 9;
+    # abaixo disso P4, declarando o EPSS como sinal indisponível.
+    c = cvss or 0
+    faltam = [n for n, x in (("EPSS", pct), ("exploração no SSVC", None if exp_desconhecida else exp)) if x is None]
+    indic = [m for m, ok in (("explorável de forma automatizada (SSVC)", auto == "yes"),
+                             ("impacto técnico total (SSVC)", imp == "total")) if ok]
+    if (c >= 9 and faltam) or (c >= 7 and exp_desconhecida and indic) or (c >= 7 and pct is None and exp_desconhecida):
+        mot = [sev_txt, f"sinais de exploração ainda indisponíveis ({' e '.join(faltam)}) — reavaliar quando publicados"]
+        return r("P3", mot + indic)
     if (v.get("lente") or {}).get("telecom") and (cvss or 0) >= 7:
         return r("P3", ["tecnologia de telecom/borda", sev_txt])
     mot = [sev_txt]
@@ -81,3 +93,9 @@ def prioridade(v):
     if desconhecido:
         mot.append("sinais ausentes: " + ", ".join(desconhecido))
     return r("P4", mot)
+
+
+def chave_ordem(v):
+    """Ordem dentro da faixa: CVSS desc., EPSS (percentil) desc.; ausentes depois dos conhecidos, explicitamente."""
+    c, p = v.get("cvss"), v.get("pct")
+    return (v.get("prio") or "P9", c is None, -(c or 0), p is None, -(p or 0), v.get("cve") or "")

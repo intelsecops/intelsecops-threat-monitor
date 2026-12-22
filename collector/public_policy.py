@@ -248,11 +248,17 @@ def build_public(raw, cfg):
         if v1:                                   # PR 3 (aprovada): severidade × prioridade operacional
             p_, desc_, mot_, desc_unk, sev_ = prioridade_v1(rec)
             rec.update({"prio": p_, "prio_desc": desc_, "prio_reason": "; ".join(mot_), "prio_unknown": desc_unk})
+            if isinstance(rec.get("fprov"), dict):         # proveniência = regra efetivamente usada
+                rec["fprov"]["prio"] = "calculado:regra de prioridade v1 (SSVC + EPSS)"
             rec.pop("prio_limited_by", None)
             if sev_:
                 rec["sev"] = sev_
         vulns.append(rec)
-    vulns.sort(key=lambda r: (r["prio"], -(r.get("epss") or 0), r.get("cve", "")))
+    if v1:
+        from pipeline.prioridade_v1 import chave_ordem
+        vulns.sort(key=chave_ordem)
+    else:
+        vulns.sort(key=lambda r: (r["prio"], -(r.get("epss") or 0), r.get("cve", "")))
 
     iocs = [_pick(i, IOC_FIELDS, IOC_URLS) for i in raw.get("iocs") or [] if mode_of(i.get("_src", "")) == "full"]
 

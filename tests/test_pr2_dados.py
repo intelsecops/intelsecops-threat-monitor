@@ -109,6 +109,15 @@ class PrioridadeV1(unittest.TestCase):
         self.assertEqual(self.p(cvss=5.3, pct=0.97, ssvc={"exploitation": "none"}), "P2")
         self.assertEqual(self.p(cvss=7.5, pct=0.3, ssvc={"exploitation": "none"}), "P4")
 
+    def test_exploracao_ausente_e_desconhecida(self):
+        self.assertEqual(self.p(cvss=8.8, pct=0.1, ssvc={"automatable": "yes"}), "P3")
+        self.assertEqual(self.p(cvss=8.8, pct=0.1, ssvc={"technical_impact": "total"}), "P3")
+        p, _, _, desc, _ = prioridade({"cvss": 8.8, "pct": 0.1, "ssvc": {"automatable": "no"}})
+        self.assertEqual(p, "P4"); self.assertIn("exploração (SSVC)", desc)
+        p, _, _, desc, _ = prioridade({"cvss": 8.1, "ssvc": {"exploitation": "none"}})
+        self.assertEqual(p, "P4"); self.assertIn("EPSS", desc)
+        self.assertEqual(self.p(cvss=9.8, kev=True, ssvc={"exploitation": "active", "technical_impact": "total"}), "P2")
+
 
 if __name__ == "__main__":
     unittest.main()
