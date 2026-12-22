@@ -1,4 +1,4 @@
-"""OPS-003 — verificação pós-deploy contra servidor HTTP local (simula Pages e atraso de CDN)."""
+"""verificação pós-deploy contra servidor HTTP local (simula Pages e atraso de CDN)."""
 import functools
 import http.server
 import json

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OPS-004 — avaliação de alertas a partir do status.json (e, se houver, do estado operacional).
+"""avaliação de alertas a partir do status.json (e, se houver, do estado operacional).
 
 Uso:
   python3 ops/watchdog.py --status <arquivo ou URL de status.json> [--state state] [--now ISO]

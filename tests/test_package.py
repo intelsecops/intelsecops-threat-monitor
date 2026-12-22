@@ -21,7 +21,7 @@ class PublishedPackage(unittest.TestCase):
         return os.path.join(tmp, "docs")
 
     def test_current_docs_pass(self):
-        """E3B (achado do Ghost): `docs/` é o MODELO do site. Numa distribuição limpa não há data.json nem
+        """E3B (achado da revisão): `docs/` é o MODELO do site. Numa distribuição limpa não há data.json nem
         status.json antes da 1ª coleta; os dados gerados são exigidos no pacote final (test_clean_distribution)."""
         docs = os.path.join(ROOT, "docs")
         files, problems = vp.check_package(docs, CFG, ["ZZMARKER"], require=vp.STATIC_REQUIRED)
@@ -53,7 +53,7 @@ class PublishedPackage(unittest.TestCase):
         with open(os.path.join(d, "falso.png"), "w") as fh:
             fh.write("<script>")
         _, problems = vp.check_package(d, CFG, [])
-        # SEC-006: mensagens do verificador fortalecido (detalhes em test_sec006_png.py)
+        # mensagens do verificador fortalecido (detalhes em test_sec006_png.py)
         self.assertTrue(any("favicon-32.png: PNG inválido: metadado proibido (tEXt)" in x for x in problems), problems)
         self.assertTrue(any("solto.png: PNG fora da lista de ativos aprovados" in x for x in problems), problems)
         self.assertTrue(any("falso.png: PNG fora da lista de ativos aprovados" in x for x in problems), problems)

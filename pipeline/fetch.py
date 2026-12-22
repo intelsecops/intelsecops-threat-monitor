@@ -1,4 +1,4 @@
-"""OPS-005 — HTTP com limites: timeout, tentativas finitas, espera progressiva, Retry-After,
+"""HTTP com limites: timeout, tentativas finitas, espera progressiva, Retry-After,
 tratamento de 429 e de falha de autenticação, cache condicional (ETag / Last-Modified).
 
 O `opener` é injetável para testes (nenhum teste acessa a rede).
@@ -26,7 +26,7 @@ class FetchError(Exception):
 def redact(text):
     """Remove segredos de mensagens (parâmetros de chave em URL, cabeçalhos citados, caminhos)."""
     t = SECRET_PARAM.sub(r"\1[removido]", str(text or ""))
-    t = re.sub(r"(Auth-Key|apiKey|X-OTX-API-KEY|Authorization)\s*[:=]\s*\S+", r"\1: [removido]", t, flags=re.I)
+    t = re.sub(r"(Auth-Key|apiKey|X-[A-Za-z-]*API-KEY|Authorization)\s*[:=]\s*\S+", r"\1: [removido]", t, flags=re.I)
     return t[:200]
 
 

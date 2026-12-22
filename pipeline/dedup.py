@@ -1,4 +1,4 @@
-"""DATA-006 — deduplicação com proveniência.
+"""deduplicação com proveniência.
 
 - CVE: por ID (maiúsculas). Campos de cada origem são mesclados sem sobrescrever valores já
   presentes da origem principal; `prov` lista as origens que contribuíram.

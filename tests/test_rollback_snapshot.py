@@ -50,7 +50,7 @@ class Snapshot(unittest.TestCase):
         st = json.load(open(os.path.join(self.d, "rb", "status.json")))
         self.assertEqual((m["generation_id"], st["generation_id"], st["run"]["restored_generation"]), (self.gen,) * 3)
 
-    def test_copy_under_other_valid_id_is_refused(self):           # o caso reproduzido pelo Ghost
+    def test_copy_under_other_valid_id_is_refused(self):           # o caso reproduzido na revisão
         other = "20261220T190000Z-999"
         shutil.copy(os.path.join(self.snaps, self.gen + ".json"), os.path.join(self.snaps, other + ".json"))
         self.refused(other, "geração interna diverge")

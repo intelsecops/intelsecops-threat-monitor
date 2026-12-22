@@ -25,7 +25,8 @@ from pipeline.fetch import Fetcher  # noqa: E402
 from pipeline.history import History  # noqa: E402,F401
 from pipeline.prioridade_v1 import prioridade  # noqa: E402
 
-CFG = R.load_cfg()
+from pipeline_fakes import cfg_base  # noqa: E402
+CFG = cfg_base()
 DOCS = os.path.join(ROOT, "docs")
 NOVAS = ("api.github.com/advisories", "cert.europa.eu", "attack-stix-data", "cveawg.mitre.org", "cvelistV5")
 

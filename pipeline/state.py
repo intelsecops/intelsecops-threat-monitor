@@ -1,4 +1,4 @@
-"""DATA-001 — persistência operacional.
+"""persistência operacional.
 
 Diretório de estado (no Actions: restaurado por actions/cache, que não é baixável publicamente):
 

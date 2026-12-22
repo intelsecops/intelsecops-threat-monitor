@@ -1,5 +1,5 @@
 """Emissão de comandos de workflow do GitHub Actions (::error, ::warning, ::notice) com proteção contra
-falsos alertas (achado do Phantom, causa confirmada pelo Ghost em 22/12/2026).
+falsos alertas (achado da revisão, causa confirmada na revisão em 22/12/2026).
 
 Os testes que simulam falhas e recuperações chamam o mesmo código dos alertas reais. Sem proteção, o
 `::error title=ALERTA CRÍTICO::` sintético vira anotação da execução e parece incidente de produção.

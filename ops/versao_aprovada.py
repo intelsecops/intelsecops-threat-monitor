@@ -1,9 +1,9 @@
-"""RC2 — o pipeline operacional só roda uma revisão APROVADA pelo CI (item 4.1 do Ghost).
+"""RC2 — o pipeline operacional só roda uma revisão APROVADA pelo CI (item 4.1 da revisão).
 
 Consulta, com o GITHUB_TOKEN do próprio job (actions: read), as execuções do workflow `ci.yml` para o commit
 exato em execução (`GITHUB_SHA`) e decide pela execução APLICÁVEL MAIS RECENTE (maior `created_at`, depois maior
 `run_number`; o objeto da execução já reflete a tentativa mais recente, `run_attempt`). Uma execução antiga com
-sucesso NÃO aprova o commit se houver execução ou reexecução posterior com falha (achado do Phantom).
+sucesso NÃO aprova o commit se houver execução ou reexecução posterior com falha (achado da revisão).
 Estados da execução mais recente:
   completed + success                          → aprovado
   completed + failure/cancelled/timed_out/...  → não aprovado (bloqueia)

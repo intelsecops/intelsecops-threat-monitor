@@ -1,8 +1,8 @@
-"""NVD — extração detalhada (Sprint 03 E3B: DATA-007..012 e CTI-010).
+"""NVD — extração detalhada.
 
 Nada aqui inventa dado: cada campo vem do registro CVE 2.0 do NVD ou fica ausente.
 
-DATA-007 — CVSS
+CVSS
   Todas as métricas publicadas são preservadas separadamente (`cvss_all`: versão, pontuação, gravidade,
   vetor, tipo Primary/Secondary e quem pontuou: NVD ou CNA). A pontuação EXIBIDA e usada na classificação
   (`cvss`, `cvss_ver`, `cvss_by`) segue uma regra única, SEL_ORDER, alinhada ao critério de seleção da
@@ -10,19 +10,19 @@ DATA-007 — CVSS
   v2. Assim, quem entra no recorte por "v3 alta/crítica" é exibido e classificado pela mesma métrica.
   As demais versões aparecem no detalhe e no CSV, nunca misturadas.
 
-DATA-008/009/010/011 — fabricante, produto, versões e CPE
+— fabricante, produto, versões e CPE
   Derivados das configurações CPE do NVD (`vulnerable: true`). Fabricante/produto do KEV, quando
   existem, têm precedência (fornecidos pela CISA). Intervalos de versão citados como estão no CPE
   (≥, >, ≤, <). CPE com versão curinga e sem intervalo: "versão não especificada no CPE" — nunca
   "todas as versões".
 
-DATA-012 — fornecido × derivado × inferido
+fornecido × derivado × inferido
   `fprov`: origem de cada campo (fornecido pela fonte, derivado do CPE, calculado, inferido).
 
-CTI-010 — últimas CVEs
+últimas CVEs
   Três recortes distintos, com janelas declaradas: publicadas recentemente (pubStartDate), atualizadas
   recentemente (lastModStartDate) e adicionadas ao KEV (dateAdded, do catálogo da CISA). Não é
-  cobertura global: o CVE Program (fonte primária) aguarda licenciamento e o recorte do NVD é limitado
+  cobertura global: o recorte do NVD é limitado
   por gravidade e por janela.
 """
 from datetime import timedelta
@@ -40,11 +40,11 @@ REF_TAGS_PT = {"Vendor Advisory": "Boletim do fabricante", "Patch": "Correção"
                "Third Party Advisory": "Boletim de terceiro"}
 MAX_PRODUCTS, MAX_RANGES, MAX_CPE, MAX_REFS = 8, 6, 15, 6
 
-# janelas do CTI-010 (declaradas na interface e no status)
+# janelas (declaradas na interface e no status)
 WINDOW_PUB_DAYS, WINDOW_MOD_DAYS, WINDOW_KEV_DAYS = 3, 3, 7
 RECENT_MIN_SCORE = 7.0          # publicadas: CVSS selecionado ≥ 7,0 (alta ou crítica)
 MOD_MIN_SCORE = 9.0             # atualizadas: CVSS selecionado ≥ 9,0 (crítica), igual à consulta
-# E3C (achado do Ghost): o critério EFETIVO de inclusão em cada recorte é a métrica SELECIONADA, com o
+# E3C (achado da revisão): o critério EFETIVO de inclusão em cada recorte é a métrica SELECIONADA, com o
 # mesmo limiar da consulta daquele recorte. A consulta ao NVD só pré-filtra; quem decide é a seleção.
 WINDOW_MIN = {"pub": RECENT_MIN_SCORE, "mod": MOD_MIN_SCORE}
 
@@ -190,7 +190,7 @@ def extract(cve):
 
 
 def provenance(v, primary):
-    """DATA-012: origem de cada campo do registro final (fornecido / derivado / calculado / inferido)."""
+    """origem de cada campo do registro final (fornecido / derivado / calculado / inferido)."""
     fp = {}
     if v.get("vendor"):
         fp["vendor"] = "fornecido:CISA KEV" if v.get("_vendor_from") == "kev" else "derivado:CPE (NVD)"
@@ -211,7 +211,7 @@ def provenance(v, primary):
 
 
 def nvd_recent(nvd_get, now, sleep, has_key=False, max_pages=3):
-    """CTI-010: publicadas (alta/crítica, janela WINDOW_PUB_DAYS) e atualizadas (crítica, WINDOW_MOD_DAYS).
+    """publicadas (alta/crítica, janela WINDOW_PUB_DAYS) e atualizadas (crítica, WINDOW_MOD_DAYS).
 
     Devolve (registros, estatística). Cada registro traz `rec_in`: em quais recortes da CONSULTA entrou.
     Em cada recorte, o registro só entra se a métrica SELECIONADA atingir o limiar daquele recorte
@@ -280,7 +280,7 @@ def _age_h(ts, now):
 
 
 def nvd_detail_many(nvd_get, cves, sleep, has_key=False, limit=None, prev=None, now=None):
-    """Enriquecimento detalhado dos registros do KEV (Sprint 04.1, correção do Ghost).
+    """Enriquecimento detalhado dos registros do KEV (Sprint 04.1, correção da revisão).
 
     1. Reaproveitamento do cache, SEMPRE, para todos os CVEs, independentemente da cota: um detalhe válido
        (consultado há menos de DETAIL_TTL_H) é devolvido como está, com a data ORIGINAL da consulta (`nvd_at`).

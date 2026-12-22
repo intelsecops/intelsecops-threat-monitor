@@ -1,4 +1,4 @@
-"""Sprint 04.1 — gatilho mínimo: as garantias ficam no workflow (Ghost, 22/12/2026, item 3).
+"""Sprint 04.1 — gatilho mínimo: as garantias ficam no workflow.
 
 O Worker não guarda estado e pode pedir execuções repetidas (at-least-once). Estes testes provam, com o código
 real do pipeline (`generate`, `should_skip`, `StateStore`), que pedidos repetidos NÃO produzem coleta nem

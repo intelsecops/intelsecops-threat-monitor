@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OPS-003 — verificação pós-deploy (somente leitura).
+"""verificação pós-deploy (somente leitura).
 
 Uso:
   python3 ops/verify_deploy.py --url https://<site>/ --expected-generation <id> --package build/site \

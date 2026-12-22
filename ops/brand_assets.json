@@ -1,5 +1,5 @@
 {
-  "_doc": "SEC-006: única lista de imagens aceitas no pacote público. Caminho relativo ao diretório publicado (docs/). Para aprovar um novo ativo, siga o procedimento SEC-006 (validação de PNG).",
+  "_doc": "única lista de imagens aceitas no pacote público. Caminho relativo ao diretório publicado (docs/). Para aprovar um novo ativo, siga o procedimento de aprovação de ativos (validação de PNG).",
   "version": 1,
   "approved_at": "2026-12-20",
   "approved_by_role": "Direção da IntelSecOps (aprovação visual da Sprint 02, Entrega 4)",

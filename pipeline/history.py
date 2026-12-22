@@ -1,4 +1,4 @@
-"""DATA-002 — histórico diário agregado (90 dias), só a partir de dados públicos sanitizados.
+"""histórico diário agregado (90 dias), só a partir de dados públicos sanitizados.
 
 Arquivos (diretório `history/`; destino previsto: branch `data-history`, só agregados):
   index.json          started_at (primeira gravação real; nunca retroagido), dias, lacunas, cadeia

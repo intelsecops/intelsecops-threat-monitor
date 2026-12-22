@@ -9,7 +9,7 @@ run-name: ${{ inputs.origem == 'agendador-externo' && 'Pipeline de publicação 
 
 on:
   schedule:
-    - cron: "8,38 * * * *"        # principal: fora dos minutos de pico; não presume solução do OPS-001
+    - cron: "8,38 * * * *"        # principal: fora dos minutos de pico
     - cron: "22,52 * * * *"       # redundante: só gera se a última geração válida tiver 20 min ou mais
   workflow_dispatch:
     inputs:
@@ -261,7 +261,7 @@ jobs:
           key: pipeline-state-${{ github.run_id }}-${{ github.run_attempt }}-verificada
 
   # Verificação pós-deploy falhou: o site pode estar servindo uma geração não verificada.
-  # Republica a ÚLTIMA PUBLICAÇÃO VERIFICADA (snapshot validado); nunca a versão antiga do RISK-001.
+  # Republica a ÚLTIMA PUBLICAÇÃO VERIFICADA (snapshot validado); nunca uma versão antiga retirada de produção.
   recover-build:
     needs: [build, deploy, verify]
     if: failure() && needs.deploy.result == 'success' && needs.verify.result == 'failure'

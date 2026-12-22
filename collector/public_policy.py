@@ -1,4 +1,4 @@
-"""Política de publicação pública (PRIV-001 / PRIV-002 / SEC-001).
+"""Política de publicação pública.
 
 Tudo que vai para docs/ passa por aqui. A saída é montada por allowlist:
 campo que não está listado não sai, mesmo que a coleta o traga.
@@ -7,7 +7,7 @@ Regras desta versão (modo público reduzido, Sprint 01):
 - Nenhum nome de vítima de ransomware em nenhum arquivo público.
   Ransomware só sai como agregado em visões fixas (grupo, país, setor x semana ISO),
   com células < k agrupadas em "Outros" e supressão complementar.
-- Nenhum resumo/descrição de RSS ou de pulses do OTX.
+- Nenhum resumo/descrição de RSS.
 - Fontes com publicação "suspended" não geram itens públicos.
 - Links só com esquema http/https.
 - O estado anterior (fallback STALE) também passa por aqui, então um data.json
@@ -27,7 +27,7 @@ MODES = ("full", "aggregate", "links_only", "suspended")
 VULN_FIELDS = ("cve", "vendor", "product", "name", "kev", "due", "desc", "action", "ransomware",
                "src", "cvss", "cvss_ver", "pub", "exp", "patch", "epss", "pct", "epss_date",
                "watch", "_src", "prov",
-               # Sprint 03 E3B (DATA-007..012, CTI-010): detalhe do NVD, sempre normalizado em _clean_detail
+               # Sprint 03 E3B: detalhe do NVD, sempre normalizado em _clean_detail
                "cvss_by", "cvss_all", "mod", "nvd_status", "affected", "cpe", "refs", "cwe", "fprov", "rec_in",
                "nvd_at", "nvd_stale",
                # Sprint 04.2 E3: registro oficial (CVE Program) — afetados completos, divergências, SSVC
@@ -58,14 +58,14 @@ def feed_of(label):
     if label.startswith("GitHub Advisory"):
         return "GitHub Advisory Database"
     return None
-# DATA-012: chave de proveniência → campo que precisa existir no registro publicado
+# chave de proveniência → campo que precisa existir no registro publicado
 FPROV_FIELD = {"vendor": "vendor", "product": "product", "versions": "affected", "cvss": "cvss", "epss": "epss",
                "exploitation": "kev", "watch": "watch", "prio": None, "ssvc": "ssvc"}
 INPUT_LABEL = {"FIRST EPSS": "EPSS", "NIST NVD": "CVSS"}
 IOC_FIELDS = ("v", "t", "fam", "ctx", "first", "last", "conf", "src", "ref", "_src")
 NEWS_FIELDS_LINKS = ("title", "date", "feed", "link", "kind", "br", "telecom", "watch", "cats", "_src", "lente")
-SOURCE_FIELDS = ("origin", "escopo", "status", "fetched_at", "count", "url", "error", "secs", "mode", "license_ref", "reason",
-                 # Sprint 03 E2 (DATA-003/004/005): contrato, qualidade e cobertura por fonte; autorização
+SOURCE_FIELDS = ("origin", "escopo", "status", "fetched_at", "count", "url", "error", "secs", "mode", "reason",
+                 # Sprint 03 E2: contrato, qualidade e cobertura por fonte; autorização
                  # (auth) separada da saúde (status). Só números, datas, rótulos e motivos já redigidos.
                  "auth", "auth_label", "category", "integration", "interval_min", "last_attempt",
                  "last_success", "fails", "kind", "http", "received", "valid", "discarded", "duplicates",
@@ -82,7 +82,7 @@ CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")  # no IOC, "src" é rótulo
 
 
 def safe_url(u):
-    """SEC-001 no servidor: devolve a URL só se o esquema for http/https."""
+    """Validação de URL no servidor: devolve a URL só se o esquema for http/https."""
     if not isinstance(u, str):
         return None
     u = u.strip()
@@ -207,13 +207,10 @@ def build_public(raw, cfg):
                          "reason": "Reativada pela política; aguardando a primeira coleta."})
         if item["mode"] == "suspended":  # nada de itens nem contagens herdadas
             item.update({"status": "SUSPENDED", "count": 0, "fetched_at": None, "error": None,
-                         "reason": cfg.get("publication", {}).get("suspended_note")})
+                         "reason": "Fora de operação nesta distribuição."})
             for k in ("received", "valid", "discarded", "duplicates", "in_window", "newest", "oldest",
                       "coverage", "http", "last_success", "last_attempt"):
                 item.pop(k, None)
-        lic = cfg.get("publication", {}).get("sources", {}).get(name, {}).get("license_ref")
-        if lic:
-            item["license_ref"] = lic
         if isinstance(item.get("error"), str):
             item["error"] = item["error"][:200]
         sources[name] = item
@@ -229,7 +226,7 @@ def build_public(raw, cfg):
         if mode_of(primary) != "full":
             continue
         rec = _pick(v, VULN_FIELDS, VULN_URLS)
-        if isinstance(rec.get("prov"), list):  # DATA-006: proveniência só com origens publicáveis
+        if isinstance(rec.get("prov"), list):  # proveniência só com origens publicáveis
             rec["prov"] = [p for p in rec["prov"] if isinstance(p, str) and mode_of(p) == "full"]
         blocked = []
         for src, fields in withheld.items():
@@ -263,11 +260,17 @@ def build_public(raw, cfg):
     for n in raw.get("news") or []:
         if mode_of(n.get("_src", "")) not in ("full", "links_only"):
             continue
-        item = _pick(n, NEWS_FIELDS_LINKS, NEWS_URLS)  # sem summary em qualquer modo (PRIV-002)
+        item = _pick(n, NEWS_FIELDS_LINKS, NEWS_URLS)  # sem summary em qualquer modo
         if item.get("link") and item.get("title"):
             news.append(item)
 
-    rw_mode = mode_of("Ransomware.live")
+    _rw = cfg.get("publication", {}).get("aggregate_source")   # fonte de agregados: política ou ambiente privado
+    if not _rw:
+        try:
+            from pipeline.restritas import FONTE_RANSOMWARE as _rw
+        except ImportError:
+            _rw = None
+    rw_mode = mode_of(_rw) if _rw else "suspended"
     agg = raw.get("ransomware_agg")
     if rw_mode == "aggregate" and isinstance(agg, dict):
         ransomware_agg = sanitize_agg(agg, cfg)
@@ -281,7 +284,6 @@ def build_public(raw, cfg):
         "public_policy": {
             "version": POLICY_VERSION,
             "modes": {n: s["mode"] for n, s in sources.items()},
-            "suspended_note": pub.get("suspended_note"),
             "notices": pub.get("notices", []),
             # só fontes registradas na política (fonte nunca configurada não vira "pendência" pública)
             "withheld_fields": {k: f for k, f in withheld.items() if k in pub.get("sources", {})},
@@ -361,10 +363,7 @@ def _public_presentation(out, pub):
         pol = out["public_policy"]
         pol["modes"] = {n: m for n, m in pol["modes"].items() if m != "suspended"}
         pol["withheld_fields"] = {}
-        pol.pop("suspended_note", None)
         pol["notices"] = [x for x in pol.get("notices") or [] if isinstance(x, str) and "LIC-" not in x and "suspens" not in x.lower()]
-        for s in out["sources"].values():
-            s.pop("license_ref", None)
         out["presentation"] = {"suspended_hidden": True}      # sem contagem nem nomes das ocultas
     if pub.get("prioritization") == "v1":
         out.setdefault("presentation", {})["prioritization"] = "v1"

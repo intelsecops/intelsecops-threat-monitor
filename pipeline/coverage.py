@@ -1,4 +1,4 @@
-"""COV-001 — semântica única de cobertura (backend = interface = briefing = watchdog/monitoramento externo).
+"""semântica única de cobertura (backend = interface = briefing = watchdog/monitoramento externo).
 
 Por fonte HABILITADA (status != SUSPENDED), a mesma regra de docs/app.js (covCls/effSt):
   LIVE  — LIVE ou EMPTY recentes (EMPTY = resposta válida sem itens; nunca é falha)
@@ -7,7 +7,7 @@ Por fonte HABILITADA (status != SUSPENDED), a mesma regra de docs/app.js (covCls
   WAIT  — ainda sem nenhuma coleta (primeira coleta pendente, sem erro)
   OFF   — indisponível (falha)
 Estado geral (mesmos códigos da interface):
-  none    — nenhuma fonte habilitada (todas suspensas por política)
+  none    — nenhuma fonte habilitada (todas fora de operação)
   full    — todas as habilitadas em LIVE
   partial — ao menos uma utilizável (LIVE ou DEG), mas não todas LIVE
   stale   — nenhuma utilizável e ao menos uma STALE

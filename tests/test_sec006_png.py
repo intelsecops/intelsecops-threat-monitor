@@ -1,4 +1,4 @@
-"""SEC-006 — validação completa dos PNGs do pacote público.
+"""validação completa dos PNGs do pacote público.
 
 Positivos: os sete ativos aprovados. Negativos: um caso sintético local por classe de erro.
 Nenhum arquivo de docs/ é alterado; cada teste trabalha numa cópia temporária.

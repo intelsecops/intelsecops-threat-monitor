@@ -1,6 +1,6 @@
 """Pipeline de publicação da Sprint 03 (Entrega 2).
 
-Etapas separadas: coleta → normalização → validação → enriquecimento → política de licenciamento
+Etapas separadas: coleta → normalização → validação → enriquecimento → política de publicação
 → sanitização → persistência → pacote publicável → publicação (workflow) → verificação pós-deploy
 → monitoramento. Só biblioteca padrão. Nenhuma etapa grava dados públicos sem passar pela política
 (collector/public_policy.py) e pelo verificador (ops/verify_public.py).
