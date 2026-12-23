@@ -20,6 +20,10 @@ class _H(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.server.recebidos.append((self.path, self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()))
+        if self.path.startswith("/lento/"):
+            import time; time.sleep(2); self.send_response(200); self.end_headers(); self.wfile.write(b"OK"); return
+        if self.path.startswith("/estranho/"):
+            self.send_response(200); self.end_headers(); self.wfile.write(b"<html>login</html>"); return
         if self.path.startswith("/ok/"):
             self.send_response(200); self.end_headers(); self.wfile.write(b"OK")
         elif self.path.startswith("/redir/"):
@@ -61,6 +65,21 @@ class MonitorPing(unittest.TestCase):
         self.assertEqual(rc, 0); self.assertIn("http=404", out); self.assertIn("::warning", out)
         rc, out = self.rodar("http://127.0.0.1:1/" + UUID)
         self.assertEqual(rc, 0); self.assertIn("erro=", out); self.assertIn("NÃO confirmado", out)
+
+    def test_200_sem_ok_nao_confirma(self):
+        rc, out = self.rodar(f"{self.base}/estranho/{UUID}")
+        self.assertEqual(rc, 0); self.assertIn("http=200", out); self.assertIn("NÃO confirmado", out)
+
+    def test_timeout_e_registrado_sem_vazar(self):
+        orig = mp.enviar
+        mp.enviar = lambda url, corpo: orig(url, corpo, timeout=0.5, tentativas=1)
+        try:
+            rc, out = self.rodar(f"{self.base}/lento/{UUID}")
+        finally:
+            mp.enviar = orig
+        self.assertEqual(rc, 0); self.assertIn("NÃO confirmado", out)
+        self.assertRegex(out, r"erro=(TimeoutError|timeout|URLError|socket\.timeout)")
+        self.assertNotIn(UUID, out); self.assertNotIn("/lento/", out)
 
     def test_fail_vai_para_sufixo_fail(self):
         self.rodar(f"{self.base}/ok/{UUID}/", "--fail")
