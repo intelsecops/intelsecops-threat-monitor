@@ -244,15 +244,13 @@ jobs:
           HC_URL: ${{ secrets.MONITOR_PING_URL }}
           GEN: ${{ needs.build.outputs.generation }}
         run: |
-          [ -n "$HC_URL" ] || { echo "monitor externo não configurado"; exit 0; }
-          curl -fsS -m 10 --retry 3 -o /dev/null --data-raw "geracao=$GEN" "$HC_URL" || echo "ping não entregue (não bloqueia)"
+          python3 ops/monitor_ping.py --corpo "geracao=$GEN"   # sucesso só com HTTP 200 + "OK"; nunca bloqueia
       - name: Monitor externo — falha da verificação
         if: failure()
         env:
           HC_URL: ${{ secrets.MONITOR_PING_URL }}
         run: |
-          [ -n "$HC_URL" ] || exit 0
-          curl -fsS -m 10 --retry 3 -o /dev/null --data-raw "verificacao pos-deploy falhou" "$HC_URL/fail" || true
+          python3 ops/monitor_ping.py --fail --corpo "verificacao pos-deploy falhou" || true
       - name: Registrar publicação verificada (ou a falha, auditada; published.json só muda se verificar)
         if: always() && hashFiles('state/current.json') != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
