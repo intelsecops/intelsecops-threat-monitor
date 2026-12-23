@@ -615,7 +615,7 @@ const HIDDEN=()=>!!(D&&D.presentation&&D.presentation.suspended_hidden);
 function originBanner(){let b=$('originBanner');const o=D&&D.data_origin;if(!o){if(b)b.remove();return}
  if(!b){b=document.createElement('div');b.id='originBanner';b.className='origin-banner';b.setAttribute('role','note');$('main').prepend(b)}
  b.innerHTML=`<b>Prévia privada.</b> ${esc(o.nota||'Dados de respostas reais gravadas, não de coleta ao vivo.')} ${o.capturado_em?'Captura: '+esc(plainDate(o.capturado_em))+'.':''}`}
-function navScope(){const off=!!D&&HIDDEN()&&groupSuspended(IOC_SRCS())&&!(D.iocs||[]).length;document.querySelectorAll('[data-v="iocs"]').forEach(a=>a.hidden=off)}
+function navScope(){const ioc=IOC_SRCS();const off=!!D&&HIDDEN()&&(!ioc.length||groupSuspended(ioc))&&!(D.iocs||[]).length;document.querySelectorAll('[data-v="iocs"]').forEach(a=>a.hidden=off)}
 const ADVS=()=>[ADV,...Object.keys((D&&D.sources)||{}).filter(n=>n!==ADV&&/aviso oficial/i.test(((D.sources[n]||{}).category||'')))].filter(n=>D&&D.sources&&D.sources[n]);
 const atkLic=()=>ATK?`<p class="muted small">${esc(ATK.license.attribution)} <a href="${esc(ATK.license.url)}" target="_blank" rel="noopener noreferrer">Termos de uso</a> · ATT&CK v${esc(ATK.version||'?')} (${esc(ATK.released||'')}).</p>`:'';
 const atkRow=g=>`<li><b>${aExt(g.url,g.name)}</b> <span class="muted">${esc(g.id||'')}</span>${(g.aliases||[]).length?`<br><span class="muted small">aka ${esc(g.aliases.slice(0,4).join(', '))}</span>`:''}<br><span class="small">${esc(g.resumo_attack||'')}</span><br><span class="muted small">${(g.techniques||[]).length} técnicas · ${g.software_total||0} softwares documentados${(g.platforms||[]).length?' · plataformas: '+esc(g.platforms.slice(0,5).join(', ')):''} · revisado em ${esc(g.modified||'—')}</span>${(g.refs||[]).length?`<br><span class="small">${g.refs.map(r=>aExt(r.url,r.fonte||'referência')).join(' · ')}</span>`:''}</li>`;
@@ -657,7 +657,7 @@ function mBrief(){
  const b=briefData(),kevA=srcAvail('CISA KEV'),advA=srcAvail(ADV);const per=perTxt();
  const covTxt={full:'Cobertura atualizada',partial:'Cobertura parcial',stale:'Cobertura desatualizada',down:'Cobertura indisponível',none:'Nenhuma fonte em operação'}[covState]||'Cobertura';
  const sum=[
-  `${b.p1.length} vulnerabilidade${b.p1.length===1?'':'s'} P1 no período (${per}), todas com exploração confirmada pela inclusão no CISA KEV.`,
+  b.p1.length?`${b.p1.length} vulnerabilidade${b.p1.length===1?'':'s'} P1 no período (${per}), todas com exploração confirmada pela inclusão no CISA KEV.`:`Nenhuma vulnerabilidade P1 do CISA KEV no período (${per}).`,
   `${b.kv.length} adiç${b.kv.length===1?'ão':'ões'} ao catálogo KEV; ${b.crit.length} CVE${b.crit.length===1?'':'s'} crítica${b.crit.length===1?'':'s'} (CVSS ≥ 9) e ${b.high.length} alta${b.high.length===1?'':'s'} (CVSS 7 a 8,9) publicada${b.crit.length+b.high.length===1?'':'s'} no período${F.t||F.v?' (com os filtros de tecnologia/fabricante aplicados)':''}.`,
   `Exploração conhecida: ${b.kv.length} registro${b.kv.length===1?'':'s'} no KEV; ${b.rk.length} com uso conhecido em campanhas de ransomware segundo a CISA.`,
   HIDDEN()?null:b.techs.length?`Tecnologias da watchlist global presentes em itens P1: ${b.techs.slice(0,6).map(t=>t[0]).join(', ')}.`:'Nenhuma tecnologia da watchlist global aparece em itens P1 do período.',
