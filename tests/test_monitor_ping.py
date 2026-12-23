@@ -14,7 +14,7 @@ import monitor_ping as mp  # noqa: E402
 
 UUID = "1b2c3d4e-0000-4000-8000-123456789abc"
 CORPOS = {"ok": b"OK", "oknl": b"OK\n", "okerro": b"OK - erro", "okay": b"OKAY", "html": b"<html>SEGREDO-HTML</html>",
-          "vazio": b""}
+          "vazio": b"", "okpad": b"OK" + b" " * 62, "okexc": b"OK" + b" " * 70 + b"lixo", "okexc2": b"OK" + b" " * 63}
 
 
 class _H(http.server.BaseHTTPRequestHandler):
@@ -41,7 +41,7 @@ class _H(http.server.BaseHTTPRequestHandler):
             pass
 
 
-class RespostaExata(unittest.TestCase):
+class _Servidor(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.srv = http.server.HTTPServer(("127.0.0.1", 0), _H)
@@ -66,6 +66,8 @@ class RespostaExata(unittest.TestCase):
             self.assertNotIn(proibido, txt)
         return txt
 
+
+class RespostaExata(_Servidor):
     def test_ok_e_ok_com_quebra_de_linha_confirmam(self):
         for p in ("ok", "oknl"):
             self.assertIn("classificacao=confirmado", self.rodar(f"{self.base}/{p}/{UUID}"))
@@ -185,6 +187,71 @@ class IsolamentoDaFalha(unittest.TestCase):
         self.assertIn("if: failure() && steps.verificar.outcome == 'failure'", falha)
         self.assertIn("continue-on-error: true", falha)
         self.assertNotRegex(falha, r"if: failure\(\)\s*$")
+
+
+class LeituraIntegralMON005(_Servidor):
+    def test_excesso_apos_limite_e_rejeitado(self):
+        for p in ("okexc", "okexc2"):
+            out = self.rodar(f"{self.base}/{p}/{UUID}")
+            self.assertIn("classificacao=200_com_resposta_excedente", out, p)
+            self.assertIn("NÃO confirmado", out)
+
+    def test_ok_com_espacos_dentro_do_limite(self):
+        self.assertIn("classificacao=confirmado", self.rodar(f"{self.base}/okpad/{UUID}"))
+
+    def test_unidade(self):
+        class R:
+            def __init__(s, b): s.b = b
+            def read(s, n): return s.b[:n]
+        self.assertEqual(mp.ler_resposta(R(b"OK")), ("OK", True))
+        self.assertEqual(mp.ler_resposta(R(b"x" * 65)), (None, False))
+        self.assertFalse(mp.corpo_confirma("OK", False))
+        self.assertFalse(mp.corpo_confirma("\u00a0OK", True))
+
+
+class CanonicaMON006(unittest.TestCase):
+    def test_formas_nao_canonicas_recusadas(self):
+        base = "https://hc-ping.com/" + UUID
+        for url in (base + "/", base + "?", base + "#", "https://hc-ping.com//" + UUID, "https://@hc-ping.com/" + UUID,
+                    "https://:@hc-ping.com/" + UUID, "https://hc-ping.com:443/" + UUID, "HTTPS://hc-ping.com/" + UUID,
+                    "https://HC-PING.com/" + UUID, base.upper().replace("HTTPS://HC-PING.COM", "https://hc-ping.com"),
+                    "https://hc-ping.com/AbCdEfGhIjKlMnOpQr12/slug/", "https://hc-ping.com/AbCdEfGhIjKlMnOpQr12//slug",
+                    "https://hc-ping.com./" + UUID, base + "/0", base + "/fail", base + "/start",
+                    "https://hc-ping.com/AbCdEfGhIjKlMnOpQr12/fail", "https://hc-ping.com/AbCdEfGhIjKlMnOpQr12/3"):
+            ok, motivos = mp.validar_destino(url)
+            self.assertFalse(ok, url)
+            self.assertTrue(motivos)
+            self.assertNotIn(UUID, " ".join(motivos))
+
+    def test_url_de_falha(self):
+        base = "https://hc-ping.com/" + UUID
+        self.assertEqual(mp.url_evento(base, True), base + "/fail")
+        self.assertEqual(mp.url_evento(base, False), base)
+
+
+class ProxyMON007(_Servidor):
+    def test_proxies_de_ambiente_ignorados(self):
+        chaves = ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy", "ALL_PROXY")
+        antes = {k: os.environ.get(k) for k in chaves}
+        try:
+            for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY"):
+                os.environ[k] = "http://127.0.0.1:9"           # proxy inexistente
+            os.environ["NO_PROXY"] = os.environ["no_proxy"] = ""
+            self.assertIn("classificacao=confirmado", self.rodar(f"{self.base}/ok/{UUID}"))
+            self.assertEqual(os.environ["HTTPS_PROXY"], "http://127.0.0.1:9")      # ambiente global intacto
+        finally:
+            for k, v in antes.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_opener_sem_proxy_e_sem_redirecionamento(self):
+        op = mp._opener()
+        # ProxyHandler({}) explícito impede o ProxyHandler padrão (que leria o ambiente); sem proxies, não registra *_open
+        self.assertFalse([h for h in op.handlers if isinstance(h, mp.urllib.request.ProxyHandler) and h.proxies])
+        self.assertFalse(any(m.endswith("_open") and "proxy" in m for h in op.handlers for m in dir(h)))
+        self.assertTrue(any(isinstance(h, mp._SemRedirecionar) for h in op.handlers))
 
 
 if __name__ == "__main__":
