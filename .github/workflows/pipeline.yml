@@ -230,6 +230,7 @@ jobs:
           path: state
           key: pipeline-state-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Verificar o site publicado (geração e SHA-256, com tolerância de CDN)
+        id: verificar
         run: |
           python ops/verify_deploy.py --url "${{ needs.deploy.outputs.url }}" \
             --expected-generation "${{ needs.build.outputs.generation }}" --package site --state state
@@ -240,13 +241,16 @@ jobs:
         # Só coleta NOVA e válida, publicada e verificada. Nunca: rollback manual, recuperação automática
         # (jobs recover-*, que não pingam), geração montada só com dados reaproveitados, execução dispensada.
         if: success() && inputs.rollback_generation == '' && needs.build.outputs.fresh_collection == 'true'
+        continue-on-error: true   # MON-004: falha do próprio mecanismo de notificação nunca invalida a publicação
         env:
           HC_URL: ${{ secrets.MONITOR_PING_URL }}
           GEN: ${{ needs.build.outputs.generation }}
         run: |
           python3 ops/monitor_ping.py --corpo "geracao=$GEN"   # sucesso só com HTTP 200 + "OK"; nunca bloqueia
       - name: Monitor externo — falha da verificação
-        if: failure()
+        # MON-004: /fail SÓ quando a verificação da publicação falhou de fato (não por falha do notificador)
+        if: failure() && steps.verificar.outcome == 'failure'
+        continue-on-error: true
         env:
           HC_URL: ${{ secrets.MONITOR_PING_URL }}
         run: |
