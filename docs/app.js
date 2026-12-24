@@ -260,7 +260,7 @@ const resumoPt=v=>{const p=[];const sev=sevOf(v);
 const openPanel=(v,origin)=>{
  panelOrigin=origin||null;
  $('pT').textContent=v.cve;
- $('pS').innerHTML=`${pb(v.prio)} ${sevBadge(v)} ${v.kev?'<span class="tagx tag-exp">No CISA KEV</span>':''}`;
+ $('pS').innerHTML=`${pb(v.prio)} ${sevBadge(v)} ${v.kev?'<span class="tagx tag-exp">Listada no CISA KEV</span>':''}`;
  const nvd=safeUrl(v.src)&&/nvd\.nist\.gov/.test(v.src)?v.src:null;
  const lim=[];
  if(v.cvss==null&&!withheld('cvss'))lim.push('CVSS ausente nos dados coletados: exibido como “Aguardando avaliação”, nunca como zero.');
