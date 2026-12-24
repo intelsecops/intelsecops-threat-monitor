@@ -13,7 +13,9 @@ Regras desta versão (modo público reduzido, Sprint 01):
 - O estado anterior (fallback STALE) também passa por aqui, então um data.json
   antigo com dados removidos não consegue reintroduzi-los.
 """
+import ipaddress
 import re
+import sys
 from collections import defaultdict
 from datetime import date, datetime
 from urllib.parse import urlsplit
@@ -193,6 +195,52 @@ def aggregate_ransomware(records, k=3, max_weeks=13):
 
 # ------------------------------------------------------------------ montagem do pacote público
 
+
+# ── política pública: números no formato a.b.c.d em TEXTO livre da remediação ──
+# Regra única (sanitizador da publicação e barreira final ops/verify_public): um a.b.c.d só é tratado como número de
+# VERSÃO quando o contexto imediato o demonstra; caso contrário, se for endereço IPv4 real (fora das redes de
+# documentação e de loopback), é tratado como endereço. Exceções permitidas (documentadas):
+#   1. prefixo "v" colado (v8.6.1.0);
+#   2. sufixo de versão colado com letra (8.6.1.0-h3, 10.2.0.1_x64);
+#   3. palavra de versão imediatamente antes (version/versão/release/build/firmware/"upgrade to"/"fixed in"/
+#      "atualize para"/"corrigido em"…);
+#   4. continuação de lista ou intervalo (",", and, or, through, to, até, e, ou, -) cujo número anterior já é versão.
+# Ambíguo → endereço (conservador). Campos estruturados de versão (itens[].v, versoes[].versao, rejeitadas[].versao,
+# conflitos) continuam com o tratamento específico; esta regra vale para os campos de TEXTO.
+_IPV4_DOC = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "127.0.0.0/8")]
+_NUM4 = re.compile(r"(?<![\w.])(?P<v>[vV])?(?P<n>\d{1,3}(?:\.\d{1,3}){3})(?!\d|\.\d)(?P<suf>[-_+~][A-Za-z])?")
+_NUM_QUALQUER = re.compile(r"(?<![\w.])[vV]?\d+(?:\.\d+)+[\w\-*]*$")
+_KW_VERSAO = re.compile(r"(?:\bversions?|\bversão|\bversões|\breleases?|\bbuilds?|\bfirmware|\bver\.|\bupgrade\s+to|"
+                        r"\bupdate\s+to|\bupdated\s+to|\bfixed\s+in|\bpatched\s+in|\bresolved\s+in|\batualiz[ea]r?\s+para|"
+                        r"\bcorrigid[ao]s?\s+em|\ba\s+partir\s+d[ao])\s*[:#=]?\s*$", re.I)
+_CONECTOR = re.compile(r"(?:,|\band\b|\bor\b|\bthrough\b|\bthru\b|\bto\b|\baté\b|\be\b|\bou\b|-|–)\s*$", re.I)
+
+
+def ipv4_nao_versao(texto):
+    """Endereços IPv4 reais em `texto` que NÃO se demonstram números de versão pela regra acima."""
+    if not isinstance(texto, str) or not texto:
+        return []
+    out, inicios_versao = [], set()          # posição inicial de cada número reconhecido como versão
+    for m in _NUM4.finditer(texto):
+        ini_linha = max(texto.rfind("\n", 0, m.start()) + 1, m.start() - 60)
+        antes = texto[ini_linha:m.start()]
+        try:
+            ip = ipaddress.ip_address(m.group("n"))
+        except ValueError:
+            continue                          # octeto > 255: não é endereço
+        e_versao = bool(m.group("v") or m.group("suf") or _KW_VERSAO.search(antes))
+        if not e_versao and _CONECTOR.search(antes):
+            anterior = _CONECTOR.sub("", antes).rstrip()
+            ult = _NUM_QUALQUER.search(anterior)
+            if ult:
+                tok = ult.group(0)
+                e_versao = (ini_linha + ult.start()) in inicios_versao or not re.fullmatch(r"[vV]?\d{1,3}(?:\.\d{1,3}){3}", tok)
+        if e_versao:
+            inicios_versao.add(m.start())
+        elif not any(ip in n for n in _IPV4_DOC):
+            out.append(str(ip))
+    return out
+
 def build_public(raw, cfg):
     """raw: dicionário montado pelo coletor. Devolve o pacote público sanitizado."""
     mode_of = lambda n: source_mode(cfg, n)  # noqa: E731
@@ -219,6 +267,9 @@ def build_public(raw, cfg):
     withheld = {src: list(fields) for src, fields in ENRICHMENT_FIELDS.items() if mode_of(src) != "full"}
     vulns = []
     v1 = cfg.get("publication", {}).get("prioritization") == "v1"
+    rem_on = cfg.get("publication", {}).get("remediacao") is True      # Sprint 04.4: desligado por padrão
+    if rem_on:
+        from pipeline.remediacao import sanitizar_publico as _rem_pub
     if v1:  # import tardio: com a regra v0 (padrão) o coletor não depende do módulo novo
         from pipeline.prioridade_v1 import prioridade as prioridade_v1
     for v in raw.get("vulns") or []:
@@ -253,6 +304,13 @@ def build_public(raw, cfg):
             rec.pop("prio_limited_by", None)
             if sev_:
                 rec["sev"] = sev_
+        if rem_on and isinstance(v.get("rem"), dict):
+            _r = _rem_pub(v["rem"], safe_url, ipv4_nao_versao)
+            if _r:
+                rec["rem"] = _r
+                if _r.get("suprimidos"):        # política pública: registro da ocorrência (sem o valor suprimido)
+                    print(f"[politica-publica] {rec.get('cve')}: {len(_r['suprimidos'])} campo(s) de remediação "
+                          "suprimido(s) por possível endereço IPv4", file=sys.stderr)
         vulns.append(rec)
     if v1:
         from pipeline.prioridade_v1 import chave_ordem
@@ -373,6 +431,8 @@ def _public_presentation(out, pub):
         out["presentation"] = {"suspended_hidden": True}      # sem contagem nem nomes das ocultas
     if pub.get("prioritization") == "v1":
         out.setdefault("presentation", {})["prioritization"] = "v1"
+    if pub.get("remediacao") is True:
+        out.setdefault("presentation", {})["remediacao"] = "v1"
     if pub.get("layout") == "6":                               # prévia: organização em 6 áreas
         out.setdefault("presentation", {})["layout"] = "6"
     if pub.get("watchlist_public") is False:

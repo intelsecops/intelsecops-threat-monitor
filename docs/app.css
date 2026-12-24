@@ -1112,3 +1112,25 @@ body.printview .br-logo{background:#0A1220;border-radius:10px;padding:8px 12px}
 @media (max-width:420px){
  .kpi2 .kl{font-size:13.5px;line-height:1.2;padding-left:38px;padding-right:8px;overflow-wrap:break-word;word-break:normal;hyphens:auto}
 }
+
+/* Sprint 04.4 — remediação acionável (só aparece com presentation.remediacao) */
+.rem-acao{border:2px solid #2d7fb0;border-radius:10px;padding:10px 12px;background:rgba(45,127,176,.08)}
+.rem-lbl{font-size:12px;text-transform:uppercase;letter-spacing:.04em;opacity:.75;margin:10px 0 4px}
+.rem-ul{margin:4px 0 6px;padding-left:20px}
+.rem-alerta{border-left:3px solid #e0a800;padding:6px 10px;background:rgba(224,168,0,.10);border-radius:4px;margin:8px 0}
+.rem-txt{white-space:pre-wrap;margin:4px 0 10px;padding:8px 10px;border:1px solid rgba(127,127,127,.35);border-radius:8px;font-size:13px;max-height:260px;overflow:auto}
+.rem-st{margin:2px 4px 2px 0;display:inline-block}
+.rem-prod{border:1px solid rgba(127,127,127,.3);border-radius:8px;padding:8px 10px;margin:8px 0}
+.rem-tab{border-collapse:collapse;width:100%;font-size:13px;margin:4px 0}
+.rem-tab caption{text-align:left;font-size:12px;opacity:.8;padding:4px 0}
+.rem-tab th,.rem-tab td{border-bottom:1px solid rgba(127,127,127,.3);padding:4px 6px;text-align:left;vertical-align:top}
+.rem-cat{font-size:12px;padding:1px 6px;border-radius:5px;display:inline-block}
+.rc-corrigida_confirmada{background:#0f3b2a;color:#8ff0c4}.rc-limite_exclusivo{background:#3a3210;color:#ffe08a}
+.rc-limite_inclusivo{background:#3a2410;color:#ffc58a}.rc-nao_afetada{background:#10303a;color:#9fe3ff}
+.rc-mudanca_estado{background:#2a1f3a;color:#d5b8ff}.rc-indeterminada{background:#2b2f38;color:#c5cbd6}
+.rem-rej summary{cursor:pointer}
+.tw{overflow-x:auto}
+
+/* frescor: fonte essencial indisponível */
+.cov-item.ess{color:var(--amber);font-weight:600}
+.rem-sup{font-size:.85rem;color:var(--mut);border-left:3px solid var(--amber);padding:.3rem .6rem;margin:.3rem 0}

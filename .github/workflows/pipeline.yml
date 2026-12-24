@@ -94,6 +94,8 @@ jobs:
       generation: ${{ steps.run.outputs.generation }}
       skipped: ${{ steps.run.outputs.skipped }}
       fresh_collection: ${{ steps.run.outputs.fresh_collection }}
+      monitor: ${{ steps.run.outputs.monitor }}
+      essenciais: ${{ steps.run.outputs.essenciais }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -165,6 +167,9 @@ jobs:
           echo "generation=$(python -c 'import json;print(json.load(open("build/result.json"))["generation_id"])')" >> "$GITHUB_OUTPUT"
           # RC2 (4.1/4.2): coleta NOVA e válida nesta execução? (rollback e geração só com dados reaproveitados = false)
           echo "fresh_collection=$(python -c 'import json;print(str(json.load(open("build/result.json")).get("coleta_valida_nova", False)).lower())')" >> "$GITHUB_OUTPUT"
+          # frescor: fonte essencial (KEV/NVD) fora do limite individual → o monitor recebe /fail, não sucesso
+          echo "monitor=$(python -c 'import json;print(json.load(open("build/result.json")).get("monitor", "nenhum"))')" >> "$GITHUB_OUTPUT"
+          echo "essenciais=$(python -c 'import json;print(",".join(x["fonte"].replace(" ", "_") for x in json.load(open("build/result.json")).get("essenciais_atrasadas", [])))')" >> "$GITHUB_OUTPUT"
       - name: Verificação integral do pacote (falha bloqueia a publicação)
         if: steps.run.outputs.skipped != 'true'
         run: |
@@ -240,13 +245,23 @@ jobs:
       - name: Monitor externo — publicação verificada
         # Só coleta NOVA e válida, publicada e verificada. Nunca: rollback manual, recuperação automática
         # (jobs recover-*, que não pingam), geração montada só com dados reaproveitados, execução dispensada.
-        if: success() && inputs.rollback_generation == '' && needs.build.outputs.fresh_collection == 'true'
+        if: success() && inputs.rollback_generation == '' && needs.build.outputs.fresh_collection == 'true' && needs.build.outputs.monitor != 'falha_fonte_essencial'
         continue-on-error: true   # MON-004: falha do próprio mecanismo de notificação nunca invalida a publicação
         env:
           HC_URL: ${{ secrets.MONITOR_PING_URL }}
           GEN: ${{ needs.build.outputs.generation }}
         run: |
           python3 ops/monitor_ping.py --corpo "geracao=$GEN"   # sucesso só com HTTP 200 + "OK"; nunca bloqueia
+      - name: Monitor externo — fonte essencial indisponível (publicação parcial continua)
+        # frescor: KEV ou NVD além do limite individual. A geração parcial é publicada normalmente; o monitor recebe
+        # /fail (alerta imediato) em vez de sucesso. Recupera sozinho no próximo sucesso com todas as essenciais em dia.
+        if: success() && inputs.rollback_generation == '' && needs.build.outputs.monitor == 'falha_fonte_essencial'
+        continue-on-error: true
+        env:
+          HC_URL: ${{ secrets.MONITOR_PING_URL }}
+          ESS: ${{ needs.build.outputs.essenciais }}
+        run: |
+          python3 ops/monitor_ping.py --fail --corpo "fonte essencial fora do limite: $ESS" || true
       - name: Monitor externo — falha da verificação
         # MON-004: /fail SÓ quando a verificação da publicação falhou de fato (não por falha do notificador)
         if: failure() && steps.verificar.outcome == 'failure'

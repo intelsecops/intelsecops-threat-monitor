@@ -1,0 +1,171 @@
+{
+  "kev_days": 30,
+  "nvd_critical_days": 3,
+  "news_days": 7,
+  "max_iocs_per_source": 150,
+  "watchlist": {
+    "Fortinet": [
+      "fortinet",
+      "fortios",
+      "fortigate"
+    ],
+    "Palo Alto PAN-OS": [
+      "pan-os",
+      "palo alto"
+    ],
+    "Cisco": [
+      "cisco"
+    ],
+    "Ivanti": [
+      "ivanti"
+    ],
+    "Citrix NetScaler": [
+      "netscaler",
+      "citrix"
+    ],
+    "VMware": [
+      "vmware",
+      "vcenter",
+      "esxi"
+    ],
+    "Microsoft Exchange": [
+      "exchange server"
+    ],
+    "Windows": [
+      "windows"
+    ],
+    "Linux": [
+      "linux kernel"
+    ],
+    "Apache": [
+      "apache"
+    ]
+  },
+  "brazil_keywords": [
+    "brazil",
+    "brasil",
+    "brazilian",
+    "brasileir",
+    "pix ",
+    "banco do brasil",
+    "caixa econômica",
+    "itaú",
+    "bradesco",
+    "nubank",
+    "gov.br",
+    "latam",
+    "latin america",
+    "américa latina",
+    "portuguese-speaking"
+  ],
+  "telecom_keywords": [
+    "telecom",
+    "telecommunication",
+    "telecomunica",
+    "carrier",
+    "operadora",
+    "isp ",
+    "5g",
+    "salt typhoon",
+    "mobile operator"
+  ],
+  "categories": {
+    "Ransomware": [
+      "ransomware",
+      "extortion",
+      "leak site"
+    ],
+    "Phishing": [
+      "phishing",
+      "smishing",
+      "credential harvest",
+      "device code"
+    ],
+    "Vulnerabilidade explorada": [
+      "actively exploited",
+      "exploited in",
+      "zero-day",
+      "0-day",
+      "kev"
+    ],
+    "APT / espionagem": [
+      "apt",
+      "espionage",
+      "state-sponsored",
+      "nation-state",
+      "typhoon",
+      "lazarus"
+    ],
+    "Trojan bancário": [
+      "banking trojan",
+      "trojan bancário",
+      "grandoreiro",
+      "mekotio",
+      "coyote",
+      "astaroth"
+    ],
+    "Vazamento": [
+      "data breach",
+      "leak",
+      "vazamento",
+      "exposed data"
+    ],
+    "Malware": [
+      "malware",
+      "stealer",
+      "backdoor",
+      "loader",
+      "rat "
+    ]
+  },
+  "rss": [
+    {
+      "name": "CISA Advisories",
+      "url": "https://www.cisa.gov/cybersecurity-advisories/all.xml"
+    }
+  ],
+  "publication": {
+    "_doc": "Política de publicação pública. Modos: full | aggregate | links_only. Fonte não listada não é consultada nem publicada.",
+    "default_mode": "suspended",
+    "k_min": 3,
+    "notices": [
+      "This product uses the NVD API but is not endorsed or certified by the NVD.",
+      "CISA Known Exploited Vulnerabilities Catalog — CISA, CC0 1.0.",
+      "EPSS: see EPSS at https://www.first.org/epss",
+      "CVE® Program — CVE Terms of Use.",
+      "CERT-EU — CC BY 4.0.",
+      "GitHub Advisory Database — CC BY 4.0.",
+      "MITRE ATT&CK® — © The MITRE Corporation, reproduzido com permissão."
+    ],
+    "sources": {
+      "CISA KEV": {
+        "mode": "full"
+      },
+      "NIST NVD": {
+        "mode": "full"
+      },
+      "FIRST EPSS": {
+        "mode": "full"
+      },
+      "CISA Advisories": {
+        "mode": "links_only"
+      },
+      "CVE Program": {
+        "mode": "full"
+      },
+      "GitHub Advisory Database": {
+        "mode": "full"
+      },
+      "CERT-EU": {
+        "mode": "links_only"
+      },
+      "MITRE ATT&CK": {
+        "mode": "full"
+      }
+    },
+    "hide_suspended": true,
+    "watchlist_public": false,
+    "layout": "6",
+    "prioritization": "v1"
+  }
+}

@@ -126,8 +126,18 @@ def _ssvc(container, por):
     return None
 
 
-def extrair(rec):
-    """Tudo o que o CVE Record oferece, sem truncar. None para REJECTED/RESERVED ou registro inválido."""
+def extrair(rec, remediacao=False):
+    """Tudo o que o CVE Record oferece, sem truncar. None para REJECTED/RESERVED ou registro inválido.
+    `remediacao=True` (Sprint 04.4, `publication.remediacao`) acrescenta `_rem` (forma compacta); desligado, a saída
+    é idêntica à anterior."""
+    r = _extrair(rec)
+    if r is not None and remediacao:
+        from pipeline import remediacao as _rm     # import tardio: desligado, nada muda
+        r["_rem"] = _rm.compactar(rec)
+    return r
+
+
+def _extrair(rec):
     meta = (rec or {}).get("cveMetadata") or {}
     if meta.get("state") != "PUBLISHED" or not CVE_ID.match(meta.get("cveId") or ""):
         return None
@@ -326,7 +336,7 @@ def fprov(v):
 
 
 # ───────────────────────────── busca com cache ─────────────────────────────
-def fetch_records(http_json, cves, prev=None, now=None, limite=120):
+def fetch_records(http_json, cves, prev=None, now=None, limite=120, remediacao=False):
     """Lê os CVE Records. Reaproveita o cache (`prev`: {cve: {"at", "rec"}}) por TTL_H; consultas novas até
     `limite` (primeiro as que nunca foram lidas). Falha de um registro não derruba os demais.
     Devolve ({cve: extraído}, novo_cache, estatística)."""
@@ -340,6 +350,8 @@ def fetch_records(http_json, cves, prev=None, now=None, limite=120):
             return (now - datetime.fromisoformat(prev[c]["at"].replace("Z", "+00:00"))).total_seconds() / 3600
         except (KeyError, TypeError, ValueError, AttributeError):
             return None
+    if remediacao:   # registros em cache anteriores à remediação: relidos (dentro da cota), nunca inventados
+        prev = {c: x for c, x in prev.items() if not (isinstance(x, dict) and x.get("rec") and "_rem" not in x["rec"])}
     novos = [c for c in cves if idade(c) is None]
     vencidos = sorted((c for c in cves if idade(c) is not None and idade(c) >= TTL_H), key=lambda c: -idade(c))
     for c in cves:
@@ -357,7 +369,7 @@ def fetch_records(http_json, cves, prev=None, now=None, limite=120):
             continue
         url = raw_url(c)
         try:
-            r = extrair(http_json(url)) if url else None
+            r = extrair(http_json(url), remediacao) if url else None
         except Exception:                                   # noqa: BLE001 — um registro ruim não derruba a coleta
             st["failed"] += 1
             if c in prev and prev[c].get("rec"):

@@ -114,7 +114,7 @@ class Success(Base):
 class Frequency(Base):
     def test_not_due_sources_are_reused_not_fetched(self):
         self.gen()
-        self.gen(now=NOW + timedelta(minutes=20), run_id="2")      # KEV: 30 min (E3C); ainda não venceu
+        self.gen(now=NOW + timedelta(minutes=15), run_id="2")      # KEV: 30 min, vence aos 20 (frescor das fontes); ainda não venceu
         urls = " ".join(self.net.calls)
         self.assertNotIn("known_exploited", urls)
         self.assertNotIn("api.first.org", urls)                     # EPSS diário

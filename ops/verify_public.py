@@ -126,6 +126,45 @@ def _refs_para_varredura(vulns):
     return out
 
 
+def _rem_para_varredura(rem):
+    """política pública: no campo `rem`, só os campos ESTRUTURADOS de versão ficam fora da varredura de IPv4 (itens[].v/i,
+    acao.versoes[].versao, rejeitadas[].versao, conflitos[].cna/adp). Os campos de TEXTO (textos[].texto,
+    acao.mitigacoes[].texto, acao.versoes[].detalhe, itens[].d) NÃO são removidos: cada um é varrido pela regra
+    única public_policy.ipv4_nao_versao (exceções de versão documentadas; ambíguo = endereço) e o que sobrar entra
+    na varredura normal. URLs (acao.patch/boletim) seguem a normalização das `refs`. Produto, fabricante, família,
+    origem e motivos continuam varridos integralmente."""
+    if not isinstance(rem, dict):
+        return rem
+    r = json.loads(json.dumps(rem))
+    sobra = lambda t: " ".join(pp.ipv4_nao_versao(t)) if isinstance(t, str) else t
+    a = r.get("acao") or {}
+    for x in a.get("versoes") or []:
+        if isinstance(x, dict):
+            x.pop("versao", None)
+            x["detalhe"] = sobra(x.get("detalhe"))
+    for x in a.get("mitigacoes") or []:
+        if isinstance(x, dict):
+            x["texto"] = sobra(x.get("texto"))
+    for k in ("patch", "boletim"):
+        a[k] = [_ref_para_varredura(u) if isinstance(u, str) else u for u in a.get(k) or []]
+    for p in r.get("produtos") or []:
+        for f in (p or {}).get("familias") or []:
+            for i in (f or {}).get("itens") or []:
+                if isinstance(i, dict):
+                    i.pop("v", None); i.pop("i", None)      # versão e início da faixa: campos estruturados
+                    i["d"] = sobra(i.get("d"))
+    for c in r.get("conflitos") or []:
+        if isinstance(c, dict):
+            c.pop("cna", None); c.pop("adp", None)
+    for t in r.get("textos") or []:
+        if isinstance(t, dict):
+            t["texto"] = sobra(t.get("texto"))
+    for x in r.get("rejeitadas") or []:
+        if isinstance(x, dict):
+            x.pop("versao", None)
+    return r
+
+
 def real_ipv4s(text):
     out = []
     for m in IPV4.finditer(text):
@@ -179,6 +218,9 @@ def check_data(d, cfg, markers):
     scan["vulns"] = [{k: v for k, v in x.items() if k not in ("name", "desc", "affected", "cpe")}
                      for x in d.get("vulns") or []]
     scan["vulns"] = _refs_para_varredura(scan["vulns"])
+    for x in scan["vulns"]:
+        if "rem" in x:
+            x["rem"] = _rem_para_varredura(x["rem"])
     ips = real_ipv4s(json.dumps(scan, ensure_ascii=False))
     if ips:
         problems.append(f"data.json: IPv4 real fora de iocs[]: {len(set(ips))} endereço(s)")

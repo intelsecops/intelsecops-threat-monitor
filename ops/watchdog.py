@@ -17,6 +17,12 @@ Alertas:
 - mudanca_schema: status_schema desconhecido, ou estado anterior rejeitado no último registro
 - divergencia_publicacao: última publicação verificada é de outra geração há mais de 2 ciclos
 - falha_recuperacao: rollback recusado no registro de auditoria
+- fonte_essencial_indisponivel (crítico): KEV ou NVD sem sucesso dentro do LIMITE INDIVIDUAL (vuln_freshness.essential;
+  KEV 90 min, NVD 180 min), sem sucesso registrado ou AUSENTE da estrutura de fontes — mesmo que a outra fonte esteja
+  atualizada. Suspensão autorizada pela configuração (SUSPENDED) não é falha.
+- frescor_individual_indisponivel (informativo): geração em formato anterior (recuperação/rollback), sem frescor individual
+- agendador_externo_silencioso: com --external-max-min, geração mais velha que o limite do agendador externo
+  (o Worker mantém ~30 min; passar do limite indica parada do agendador externo antes do atraso crítico)
 Sai com 1 se houver alerta crítico, 0 caso contrário.
 """
 import argparse
@@ -27,7 +33,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 KNOWN_STATUS_SCHEMA = {1}
-CRITICAL = {"atraso_excessivo", "falha_autenticacao", "mudanca_schema", "divergencia_publicacao", "falha_recuperacao"}
+CRITICAL = {"fonte_essencial_indisponivel", "agendador_externo_silencioso", "atraso_excessivo", "coleta_vulnerabilidades_atrasada", "falha_autenticacao", "mudanca_schema", "divergencia_publicacao", "falha_recuperacao"}
 
 
 def ts(s):
@@ -45,7 +51,7 @@ def load_status(src):
     return json.load(open(src, encoding="utf-8"))
 
 
-def evaluate(status, now, max_age_min=90, state_dir=None):
+def evaluate(status, now, max_age_min=90, state_dir=None, external_max_min=None):
     alerts = []
 
     def add(kind, msg, source=None):
@@ -60,6 +66,40 @@ def evaluate(status, now, max_age_min=90, state_dir=None):
         age = (now - gen).total_seconds() / 60
         if age > max_age_min:
             add("atraso_excessivo", f"geração com {age:.0f} min (limite {max_age_min}); possível parada do agendador")
+        elif external_max_min and age > external_max_min:
+            origin = (status.get("run") or {}).get("origin")
+            add("agendador_externo_silencioso",
+                f"geração com {age:.0f} min (limite do agendador externo {external_max_min}); última origem: {origin or 'não externa'}")
+    vf = status.get("vuln_freshness") or {}
+    lnc = ts(vf.get("last_new_collection"))
+    if vf and gen:
+        if not lnc:
+            add("coleta_vulnerabilidades_atrasada", "nenhuma coleta de vulnerabilidades (KEV/NVD) registrada")
+        else:
+            vage = (now - lnc).total_seconds() / 60
+            if vage > max_age_min:
+                add("coleta_vulnerabilidades_atrasada",
+                    f"dados de vulnerabilidade com {vage:.0f} min (limite {max_age_min}); geração com "
+                    f"{(now - gen).total_seconds() / 60:.0f} min — republicações não renovam o frescor")
+    # fontes essenciais: avaliação INDIVIDUAL das fontes essenciais; a coleta de uma não mascara a outra
+    ess = vf.get("essential")
+    if vf and not isinstance(ess, dict):
+        add("frescor_individual_indisponivel", "geração em formato anterior, sem frescor individual das fontes essenciais")
+    for nome in (("CISA KEV", "NIST NVD") if isinstance(ess, dict) else ()):
+        e = ess.get(nome)
+        if e is None or e.get("missing"):
+            add("fonte_essencial_indisponivel", "fonte essencial ausente da estrutura de fontes", nome)
+            continue
+        if e.get("suspended"):
+            continue
+        lim, ok = e.get("limit_min"), ts(e.get("last_success"))
+        if not ok:
+            add("fonte_essencial_indisponivel", f"sem sucesso registrado ({e.get('fails', 0)} falhas)", nome)
+        elif lim and (now - ok).total_seconds() / 60 > lim:
+            idade = (now - ok).total_seconds() / 60
+            add("fonte_essencial_indisponivel",
+                f"último sucesso há {idade:.0f} min (limite individual {lim}); {e.get('fails', 0)} falhas consecutivas"
+                f"{'; dados reaproveitados' if e.get('reused') else ''}", nome)
     for name, s in (status.get("sources") or {}).items():
         st, auth = s.get("status"), s.get("auth")
         if auth == "suspended" or st == "SUSPENDED":
@@ -101,6 +141,8 @@ def main():
     ap.add_argument("--now")
     ap.add_argument("--max-age-min", type=int, default=90)
     ap.add_argument("--summary")
+    ap.add_argument("--external-max-min", type=int, default=0,
+                    help="se o agendador externo estiver ativo: limite de idade antes do alerta (0 = desligado)")
     a = ap.parse_args()
     now = ts(a.now) if a.now else datetime.now(timezone.utc)
     try:
@@ -109,7 +151,7 @@ def main():
         alerts = [{"tipo": "atraso_excessivo", "critico": True, "fonte": None,
                    "mensagem": f"status.json inacessível ({type(e).__name__}); site ou agendador parado"}]
     else:
-        alerts = evaluate(status, now, a.max_age_min, a.state)
+        alerts = evaluate(status, now, a.max_age_min, a.state, a.external_max_min or None)
     if a.summary:
         with open(a.summary, "a", encoding="utf-8") as fh:
             fh.write("### Alertas do pipeline\n\n")

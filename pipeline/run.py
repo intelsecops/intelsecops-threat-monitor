@@ -105,7 +105,8 @@ def _due(name, prev_sources, now, force):
     nd = q.parse_ts(p.get("next_due"))
     # E3C: tolerância de agenda. O pipeline roda nos minutos 7 e 37, e a próxima consulta é marcada a partir
     # do fim da coleta anterior; sem folga, uma fonte de 30 min cairia para 60 min por alguns segundos.
-    grace = timedelta(minutes=max(2, ct.contract(name).interval_min // 6))
+    c = ct.contract(name)
+    grace = timedelta(minutes=(c.extra or {}).get("tolerancia_min") or max(2, c.interval_min // 6))
     return nd is None or nd - grace <= now
 
 
@@ -216,7 +217,8 @@ def enrich_cve_program(cfg, now, fetcher, vulns, recs, cve_state):
     cves = ordem_enriquecimento(vulns)
     c, mode = ct.contract("CVE Program"), ct.authorization(cfg, "CVE Program")["mode"]
     try:
-        regs, cache, st = cve_enrich.fetch_records(lambda u: http(u), cves, prev=cve_state.get("prev"), now=now)
+        regs, cache, st = cve_enrich.fetch_records(lambda u: http(u), cves, prev=cve_state.get("prev"), now=now,
+                                                   remediacao=(cfg.get("publication") or {}).get("remediacao") is True)
         outcome = {"items": list(regs.values())} if regs else {"error": FetchError("empty", "nenhum CVE Record lido")}
     except Exception as e:  # noqa: BLE001
         regs, cache, st = {}, cve_state.get("prev") or {}, None
@@ -224,6 +226,8 @@ def enrich_cve_program(cfg, now, fetcher, vulns, recs, cve_state):
     cve_state["new"] = cache
     for v in vulns:
         cve_enrich.mesclar(v, regs.get(v["cve"]))
+        if (regs.get(v["cve"]) or {}).get("_rem"):
+            v["rem"] = regs[v["cve"]]["_rem"]
         if regs.get(v["cve"]) and "CVE Program" not in v["prov"]:
             v["prov"].append("CVE Program")
     rec, _, _ = q.classify(c, mode, now, None, outcome)
@@ -577,6 +581,15 @@ def coleta_valida_nova(store):
                for n in VULN_SOURCES)
 
 
+def essenciais_atrasadas(store, now=None):
+    """frescor: fontes essenciais (KEV/NVD) fora do limite individual após esta execução. Não bloqueia a publicação
+    parcial; impede que o ping de sucesso ao monitor externo mascare a indisponibilidade (vira /fail)."""
+    from datetime import datetime, timezone
+    from pipeline.package import avaliar_essenciais, vuln_freshness
+    cur, _ = store.load_current()
+    return avaliar_essenciais(vuln_freshness((cur or {}).get("sources") or {}), now or datetime.now(timezone.utc))
+
+
 def should_skip(store, minutes):
     """Disparo redundante (E3B, correção da revisão): decide pela ÚLTIMA PUBLICAÇÃO VERIFICADA — geração e
     idade dos dados publicados —, nunca pela última geração construída. Uma geração recente cujo deploy ou
@@ -685,8 +698,12 @@ def main(argv=None):
     except PipelineAbort as e:
         print(str(e), file=sys.stderr)
         return e.code
-    fresh = coleta_valida_nova(StateStore(a.state, public_check=pp.assert_public_safe)) if not a.rollback else False
-    print(json.dumps({"generation_id": m["generation_id"], "arquivos": len(m["files"]), "coleta_valida_nova": fresh},
+    _st = StateStore(a.state, public_check=pp.assert_public_safe)
+    fresh = coleta_valida_nova(_st) if not a.rollback else False
+    atrasadas = essenciais_atrasadas(_st) if not a.rollback else []
+    print(json.dumps({"generation_id": m["generation_id"], "arquivos": len(m["files"]), "coleta_valida_nova": fresh,
+                      "essenciais_atrasadas": atrasadas,
+                      "monitor": "falha_fonte_essencial" if atrasadas else ("sucesso" if fresh else "nenhum")},
                      ensure_ascii=False))
     return EXIT_OK
 
