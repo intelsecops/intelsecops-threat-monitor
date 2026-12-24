@@ -230,6 +230,7 @@ jobs:
           path: state
           key: pipeline-state-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Verificar o site publicado (geração e SHA-256, com tolerância de CDN)
+        id: verificar
         run: |
           python ops/verify_deploy.py --url "${{ needs.deploy.outputs.url }}" \
             --expected-generation "${{ needs.build.outputs.generation }}" --package site --state state
@@ -240,19 +241,20 @@ jobs:
         # Só coleta NOVA e válida, publicada e verificada. Nunca: rollback manual, recuperação automática
         # (jobs recover-*, que não pingam), geração montada só com dados reaproveitados, execução dispensada.
         if: success() && inputs.rollback_generation == '' && needs.build.outputs.fresh_collection == 'true'
+        continue-on-error: true   # MON-004: falha do próprio mecanismo de notificação nunca invalida a publicação
         env:
           HC_URL: ${{ secrets.MONITOR_PING_URL }}
           GEN: ${{ needs.build.outputs.generation }}
         run: |
-          [ -n "$HC_URL" ] || { echo "monitor externo não configurado"; exit 0; }
-          curl -fsS -m 10 --retry 3 -o /dev/null --data-raw "geracao=$GEN" "$HC_URL" || echo "ping não entregue (não bloqueia)"
+          python3 ops/monitor_ping.py --corpo "geracao=$GEN"   # sucesso só com HTTP 200 + "OK"; nunca bloqueia
       - name: Monitor externo — falha da verificação
-        if: failure()
+        # MON-004: /fail SÓ quando a verificação da publicação falhou de fato (não por falha do notificador)
+        if: failure() && steps.verificar.outcome == 'failure'
+        continue-on-error: true
         env:
           HC_URL: ${{ secrets.MONITOR_PING_URL }}
         run: |
-          [ -n "$HC_URL" ] || exit 0
-          curl -fsS -m 10 --retry 3 -o /dev/null --data-raw "verificacao pos-deploy falhou" "$HC_URL/fail" || true
+          python3 ops/monitor_ping.py --fail --corpo "verificacao pos-deploy falhou" || true
       - name: Registrar publicação verificada (ou a falha, auditada; published.json só muda se verificar)
         if: always() && hashFiles('state/current.json') != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
