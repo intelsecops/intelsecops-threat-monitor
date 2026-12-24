@@ -69,11 +69,11 @@ class Recovery(unittest.TestCase):
         m1 = self.gen(NOW, out)
         site, url = self.publish(out, m1)
         shutil.rmtree(self.state)                                     # perda integral do cache
-        st = bootstrap_from_site(self.store(NOW + timedelta(minutes=20)), url)
+        st = bootstrap_from_site(self.store(NOW + timedelta(minutes=15)), url)
         self.assertEqual(st["generation_id"], m1["generation_id"])
         self.assertEqual(self.store().published()["generation_id"], m1["generation_id"])
         calls = len(self.net.calls)
-        self.gen(NOW + timedelta(minutes=20), os.path.join(self.d, "o2"), run_id="2")
+        self.gen(NOW + timedelta(minutes=15), os.path.join(self.d, "o2"), run_id="2")
         self.assertNotIn("known_exploited", " ".join(self.net.calls[calls:]))   # KEV ainda no prazo: reaproveitado
         status = json.load(open(os.path.join(self.d, "o2", "status.json")))
         self.assertEqual(status["last_verified_publication"]["generation_id"], m1["generation_id"])

@@ -37,6 +37,83 @@ def static_files(docs):
     return STATIC + [a["path"] for a in brand["assets"]]
 
 
+VULN_SOURCES = ("CISA KEV", "NIST NVD")
+
+
+def parse_ts(v):
+    from datetime import datetime
+    return datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+
+
+def _limite_critico(nome):
+    """Limite crítico de indisponibilidade da fonte essencial = max_age do contrato (KEV 90 min = 3 intervalos de 30;
+    NVD 180 min = 3 intervalos de 60). Compatível com a periodicidade individual; nunca um limite agregado único."""
+    try:
+        from pipeline.contracts import contract
+        c = contract(nome)
+        return c.interval_min, c.max_age_min
+    except Exception:  # noqa: BLE001
+        return None, None
+
+
+def avaliar_essenciais(vf, now):
+    """[{fonte, motivo, idade_min, limite_min, falhas}] das fontes essenciais fora do limite em `now`.
+    Estados: atualizada → ok; sem sucesso registrado → crítico; AUSENTE da estrutura de fontes → crítico;
+    suspensão autorizada pela configuração (SUSPENDED) → não avaliada (não é falha). Geração antiga sem `essential` → [] (compatível
+    com recuperação/rollback; o watchdog sinaliza o formato antigo à parte)."""
+    out = []
+    ess = (vf or {}).get("essential")
+    if not isinstance(ess, dict):
+        return out
+    for nome in VULN_SOURCES:
+        e = ess.get(nome)
+        if e is None or e.get("missing"):
+            out.append({"fonte": nome, "motivo": "fonte essencial ausente da estrutura de fontes", "idade_min": None,
+                        "limite_min": (e or {}).get("limit_min"), "falhas": None})
+            continue
+        if e.get("suspended"):
+            continue
+        lim = e.get("limit_min")
+        ok = parse_ts(e.get("last_success")) if e.get("last_success") else None
+        if not ok:
+            out.append({"fonte": nome, "motivo": "sem sucesso registrado", "idade_min": None, "limite_min": lim,
+                        "falhas": e.get("fails")})
+            continue
+        idade = (now - ok).total_seconds() / 60
+        if lim and idade > lim:
+            out.append({"fonte": nome, "motivo": "último sucesso além do limite", "idade_min": round(idade),
+                        "limite_min": lim, "falhas": e.get("fails")})
+    return out
+
+
+def vuln_freshness(sources):
+    """Frescor dos DADOS DE VULNERABILIDADE, independente de republicações.
+    `generated_at` muda a cada geração (inclusive republicação sem consulta nova) e `last_valid_collection` é a última
+    consulta bem-sucedida de QUALQUER fonte. Estes campos só mudam quando KEV/NVD foram efetivamente consultados.
+    `essential`: estado INDIVIDUAL de cada fonte essencial: a coleta nova de uma não mascara a
+    indisponibilidade da outra."""
+    ls = {n: (sources.get(n) or {}).get("last_success") for n in VULN_SOURCES
+          if (sources.get(n) or {}).get("status") != "SUSPENDED" and n in sources}
+    vals = [v for v in ls.values() if v]
+    ess = {}
+    for n in VULN_SOURCES:
+        s = sources.get(n)
+        iv, lim = _limite_critico(n)
+        if not s:          # essencial esperada e ausente — explícito, nunca omitido
+            ess[n] = {"missing": True, "status": "AUSENTE", "last_success": None, "last_attempt": None,
+                      "interval_min": iv, "limit_min": lim, "fails": None, "reused": None}
+            continue
+        if s.get("status") == "SUSPENDED":     # suspensão autorizada pela configuração: registrada, não avaliada
+            ess[n] = {"suspended": True, "status": "SUSPENDED", "interval_min": iv, "limit_min": lim}
+            continue
+        ess[n] = {"last_success": s.get("last_success"), "last_attempt": s.get("last_attempt"),
+                  "interval_min": s.get("interval_min") or iv, "limit_min": lim, "fails": int(s.get("fails") or 0),
+                  "status": s.get("status"), "reused": s.get("kind") != "ok"}
+    return {"last_new_collection": max(vals) if vals else None,
+            "oldest_source_success": min(vals) if len(vals) == len(ls) and vals else None,
+            "sources": ls, "essential": ess}
+
+
 def build_status(public, sources, generation_id, run, published, data_sha256):
     # E4 (correção obrigatória 8.1): com a apresentação pública que oculta suspensas, o status.json usa
     # EXATAMENTE as fontes que o data.json publica — mesma lista, mesmas contagens. O estado interno (auditoria)
@@ -65,7 +142,8 @@ def build_status(public, sources, generation_id, run, published, data_sha256):
         "generated_at": public.get("generated_at"),
         "run": run,
         "last_attempt": max(attempts) if attempts else None,
-        "last_valid_collection": max(successes) if successes else None,
+        "last_valid_collection": max(successes) if successes else None,   # qualquer fonte (diagnóstico)
+        "vuln_freshness": vuln_freshness(sources),                          # frescor real: só KEV/NVD
         # SEMÂNTICA: a última publicação JÁ VERIFICADA no momento em que ESTE pacote foi construído.
         # O pacote é montado antes do próprio deploy e da própria verificação; por isso, numa execução
         # bem-sucedida, aqui aparece a geração ANTERIOR. Não indica falha nem recuperação.

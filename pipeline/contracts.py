@@ -48,7 +48,10 @@ def _c(name, category, integration, interval, **kw):
 
 
 CONTRACTS = {c.name: c for c in [
+    # frescor: tolerância de agenda de 10 min (vence aos 20 = janela de deduplicação). Com 5 min, uma execução
+    # entre 20 e 25 min após a coleta republicava sem dado novo e reiniciava a dedup, adiando a coleta real até ~64 min.
     _c("CISA KEV", "Vulnerabilidade explorada", "JSON (feed oficial)", 30, max_age=90, timeout_s=40,
+       extra={"tolerancia_min": 10},
        required=("cve", "kev", "vendor", "product"), window_days=30,
        official_url="https://www.cisa.gov/known-exploited-vulnerabilities-catalog"),
     _c("NIST NVD", "Vulnerabilidade", "API REST 2.0", 60, max_age=180, timeout_s=60,
