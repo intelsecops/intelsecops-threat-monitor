@@ -87,6 +87,9 @@ const remOk=(v,r)=>!r||!REM_ON()||(r==='sem_dados'?!v.rem:!!(v.rem&&(v.rem.statu
 const vulnRows=(o={})=>{const base=o.base??VF.base,sev=o.sev??VF.sev,prios=o.prios??F.prios,rem=o.rem??VF.rem;
  return D.vulns.filter(v=>dateOk(v,base)&&techOk(v)&&venOk(v)&&(!prios.size||prios.has(v.prio))&&sevOk(v,sev)&&remOk(v,rem))};
 // desempate documentado: prioridade ↑, entrada no KEV ↓ (sem KEV por último), EPSS ↓ (sem EPSS por último), CVE ↑
+// Uso em ransomware só quando o CISA KEV informa exatamente "Known" (knownRansomwareCampaignUse).
+// "Unknown", ausência, vazio e qualquer outro valor NÃO contam. Mesma regra do backend (pipeline/prioridade_v1.py).
+const rwKnown=v=>!!v&&v.ransomware==='Known';
 const prioCmp=(a,b)=>PR[a.prio]-PR[b.prio]||String(b.kev||'').localeCompare(String(a.kev||''))||(b.epss??-1)-(a.epss??-1)||a.cve.localeCompare(b.cve);
 // Últimas CVEs: publicação ↓, CVE ↓
 const pubCmp=(a,b)=>String(b.pub||'').localeCompare(String(a.pub||''))||b.cve.localeCompare(a.cve);
@@ -253,7 +256,7 @@ const resumoPt=v=>{const p=[];const sev=sevOf(v);
   if(st.length===1&&st[0]==='nao_informado')p.push('As fontes autorizadas não informam correção estruturada — isso não significa ausência de correção; consulte o boletim do fabricante.');}
  else{const fx=(v.affected||[]).flatMap(a=>a.fixed||[]).filter(x=>/^corrigida/.test(x));if(fx.length)p.push(`Correção publicada: ${fx.slice(0,2).join('; ')}.`)}
  if(v.ssvc&&v.ssvc.exploitation)p.push(`Avaliação SSVC (${v.ssvc.by||'CISA'}): exploração ${SSVC_PT[v.ssvc.exploitation]||v.ssvc.exploitation}, automatizável ${SSVC_PT[v.ssvc.automatable]||v.ssvc.automatable||'N/D'}, impacto técnico ${SSVC_PT[v.ssvc.technical_impact]||v.ssvc.technical_impact||'N/D'}.`);
- p.push(v.kev?`Exploração ativa confirmada pela inclusão no CISA KEV em ${fDate(v.kev)}${v.ransomware==='Known'?', com uso conhecido em ransomware':''}.`:'Sem confirmação de exploração no CISA KEV na última coleta.');
+ p.push(v.kev?`Exploração ativa confirmada pela inclusão no CISA KEV em ${fDate(v.kev)}${rwKnown(v)?', com uso conhecido em ransomware':''}.`:'Sem confirmação de exploração no CISA KEV na última coleta.');
  if(v.epss!=null&&!withheld('epss'))p.push(`EPSS de ${epssPt(v)} (probabilidade de exploração em 30 dias).`);
  if((v.cwe||[]).length)p.push(`Classe de falha: ${v.cwe.join(', ')}.`);
  return p.join(' ')};
@@ -686,7 +689,7 @@ function briefData(){
  const crit=KPI.crit.rows();
  const high=vulnRows({base:'pub',prios:new Set(),sev:'high'});
  const adv=D.news.filter(n=>n._src===ADV&&inP(n.date));
- const rk=kv.filter(v=>/known/i.test(v.ransomware||''));
+ const rk=kv.filter(v=>rwKnown(v));
  const techs=countBy(p1,x=>x.watch||[]);
  const vend=countBy(kv,v=>v.vendor).filter(x=>x[1]>=3);
  // janelas recentes por DATA (as fontes só dão o dia): dia da geração e dia anterior, em UTC
@@ -721,7 +724,7 @@ function mBrief(){
  const lim=[...(HIDDEN()?[]:[`Fontes fora de operação: ${b.susp.length?b.susp.join(', '):'nenhuma'}.`]),`Fontes indisponíveis ou atrasadas: ${b.unav.length?b.unav.join(', '):'nenhuma'}.`,'Publicação de CVE disponível só como data; ausência de registro não indica ausência de ameaça.','Nenhum ambiente é considerado vulnerável ou comprometido sem evidências próprias; não há contexto organizacional, financeiro ou de ativos.'];
  const threats=top.map((v,i)=>{const refs=[safeUrl(v.src)&&/nvd/.test(v.src)?aExt(v.src,'NVD'):'',v.ref_cve?aExt(v.ref_cve,'CVE.org'):''].filter(Boolean).join(' · ');
   return `<li class="threat"><span class="th-n">${i+1}</span><div class="th-b"><div class="th-top">${cveBtn(v)} ${pb(v.prio)} <span class="th-prod">${esc(prodLbl(v)||'Produto não informado')}</span></div>
-  <dl class="th-dl"><dt>Justificativa</dt><dd>${esc(v.prio_reason||'—')}</dd><dt>Exploração</dt><dd>${esc(v.exp||'—')}${v.kev?` · KEV desde ${fDate(v.kev)}`:''}${/known/i.test(v.ransomware||'')?' · uso conhecido em ransomware (CISA)':''}</dd>
+  <dl class="th-dl"><dt>Justificativa</dt><dd>${esc(v.prio_reason||'—')}</dd><dt>Exploração</dt><dd>${esc(v.exp||'—')}${v.kev?` · KEV desde ${fDate(v.kev)}`:''}${rwKnown(v)?' · uso conhecido em ransomware (CISA)':''}</dd>
   <dt>Recomendação</dt><dd>${v.patch&&v.patch!=='Ver fabricante'?'Ação exigida pela CISA: aplicar as mitigações do fabricante'+(v.due?`; prazo federal EUA ${esc(plainDate(v.due))}`:'')+'.':'Consultar o boletim do fabricante.'}</dd><dt>Referência</dt><dd>${refs||'—'}</dd></dl></div></li>`}).join('');
  const block=(cls,icon,t,items,note)=>`<section class="ab ${cls}"><h3>${ic(icon,18)}${esc(t)}</h3>${items.length?`<ul>${items.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:`<p class="muted">${esc(note||'Nada a registrar.')}</p>`}${note&&items.length?`<p class="ab-note">${esc(note)}</p>`:''}</section>`;
  const meta=[['Gerado em',plainDate(D.generated_at)],['Período de referência',per],['Cobertura',covTxt],['Disparo',trigTxt(D.run)||'não registrado']];
@@ -747,7 +750,7 @@ function mBrief(){
 // ---------------- Ransomware Intelligence ----------------
 function mRansom(){
  const off=RW_OFF(),a=RA();
- const rk=D.vulns.filter(v=>v.kev&&/known/i.test(v.ransomware||'')&&inP(v.kev)).sort(prioCmp);
+ const rk=D.vulns.filter(v=>v.kev&&rwKnown(v)&&inP(v.kev)).sort(prioCmp);
  const advR=D.news.filter(n=>ADVS().includes(n._src)&&/ransom/i.test(n.title||'')&&inP(n.date));
  const actR=((C&&C.actors)||[]).filter(x=>/ransom/i.test(x.type));
  const advA=srcAvail(ADV);
