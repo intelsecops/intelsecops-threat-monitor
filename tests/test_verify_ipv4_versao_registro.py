@@ -25,7 +25,7 @@ BASE = "https://advisories.example.org"
 
 def registro(urls, versoes=(VER,), cve="CVE-2026-0100", **extra):
     v = {"cve": cve, "_src": "NIST NVD", "name": "n", "desc": "d", "refs": [{"url": u} for u in urls],
-         "affected": [{"vendor": "Acme", "product": "Widget", "versions": [f"até {x}" for x in versoes]}]}
+         "affected": [{"vendor": "Acme", "product": "Widget", "versions": [f"≤ {x}" for x in versoes]}]}
     v.update(extra)
     return v
 
@@ -175,6 +175,64 @@ class CondicoesRevisaoConjunta(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             vp.check_data(d, CFG, ())
         self.assertNotIn("excecao_versao_referencia", err.getvalue())
+
+
+class SomenteCamposDeVersao(unittest.TestCase):
+    """Só campos com semântica de versão justificam a exceção; correspondência exata do valor inteiro."""
+    URL = f"{BASE}/advisories/widget-{VER}-fix"
+
+    def com_affected(self, **campos):
+        a = {"vendor": "Acme", "product": "Widget", "versions": ["≤ 1.0"]}
+        a.update(campos)
+        v = registro([self.URL], versoes=())
+        v["affected"] = [a]
+        return v
+
+    def test_numero_so_em_product(self):
+        self.assertTrue(reprovado([self.com_affected(product=f"Widget {VER}")]))
+
+    def test_numero_so_em_vendor(self):
+        self.assertTrue(reprovado([self.com_affected(vendor=f"Acme {VER}")]))
+
+    def test_prefixo_de_versao_com_sufixo(self):
+        for t in (f"≤ {VER}-beta", f"= {VER}rc1", f"< {VER}.1", f"= v{VER}", f"≤ {VER} (build 7)", f"até {VER}"):
+            with self.subTest(t=t):
+                self.assertTrue(reprovado([self.com_affected(versions=[t])]))
+
+    def test_demais_campos_sem_semantica_de_versao(self):
+        for campo in ("package", "ecosystem", "default_status", "source", "confidence", "versions_from"):
+            with self.subTest(campo=campo):
+                self.assertTrue(reprovado([self.com_affected(**{campo: f"x {VER}"})]))
+        self.assertTrue(reprovado([self.com_affected(sources=[f"CNA {VER}"])]))
+        self.assertTrue(reprovado([self.com_affected(platforms=[f"os {VER}"])]))
+
+    def test_cpe_so_pelo_componente_de_versao(self):
+        self.assertFalse(reprovado([self.com_affected(cpes=[f"cpe:2.3:a:acme:widget:{VER}:*:*:*:*:*:*:*"])]))
+        v = registro([self.URL], versoes=()); v["cpe"] = [f"cpe:2.3:a:acme:widget:{VER}:*:*:*:*:*:*:*"]
+        self.assertFalse(reprovado([v]))
+        for c in (f"cpe:2.3:a:{VER}:widget:*:*:*:*:*:*:*:*", f"cpe:2.3:a:acme:{VER}:*:*:*:*:*:*:*:*",
+                  f"cpe:2.3:a:acme:widget:*:{VER}:*:*:*:*:*:*", f"cpe:2.3:a:acme:widget:*:*:*:*:*:*:*:{VER}",
+                  f"cpe:2.3:a:acme:widget:{VER}-beta:*:*:*:*:*:*:*", f"cpe:/a:acme:widget:{VER}"):
+            with self.subTest(c=c):
+                self.assertTrue(reprovado([self.com_affected(cpes=[c])]))
+
+    def test_faixas_reconhecidas(self):
+        for t in (f"= {VER}", f"≤ {VER}", f"< {VER}", f"≥ 1.0 e < {VER}", f"> {VER} e ≤ 9.9"):
+            with self.subTest(t=t):
+                self.assertFalse(reprovado([self.com_affected(versions=[t])]))
+        self.assertFalse(reprovado([self.com_affected(fixed=[f"corrigida em {VER}"])]))
+        self.assertFalse(reprovado([self.com_affected(versions_alt={"NVD": [f"≤ {VER}"]})]))
+
+    def test_rem_rejeitadas_e_conflitos_sem_autoridade(self):
+        for rem in ({"rejeitadas": [{"versao": VER}]}, {"conflitos": [{"cna": VER, "adp": VER}]}):
+            with self.subTest(rem=list(rem)):
+                v = registro([self.URL], versoes=()); v["rem"] = rem
+                self.assertTrue(reprovado([v]))
+
+    def test_rem_estruturado_com_autoridade(self):
+        v = registro([self.URL], versoes=())
+        v["rem"] = {"produtos": [{"produto": "Widget", "familias": [{"f": "x", "itens": [{"c": "limite_exclusivo", "v": VER}]}]}]}
+        self.assertFalse(reprovado([v]))
 
 
 if __name__ == "__main__":

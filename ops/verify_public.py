@@ -106,8 +106,8 @@ def _caminho_sem_versoes(path, versoes_registro=frozenset(), uso=None):
 
 
 # Exceção ESTREITA por registro (só vulns[].refs[].url, só no CAMINHO): um número a.b.c.d dentro de um slug só é
-# tratado como versão quando, CUMULATIVAMENTE: (1) é idêntico a uma versão estruturada do MESMO registro
-# (affected/cpe/campos estruturados de rem); (2) está em contexto de versão de software — entre duas palavras do slug,
+# tratado como versão quando, CUMULATIVAMENTE: (1) é idêntico, por inteiro, a uma versão declarada pelo MESMO registro
+# num campo de versão (ver _versoes_estruturadas); (2) está em contexto de versão de software — entre duas palavras do slug,
 # separado por hífen ou sublinhado ("produto-1.2.3.4-descricao"); (3) não há contexto de rede no segmento nem no
 # segmento anterior. Qualquer outra situação continua sendo endereço (conservador).
 _SLUG_NUM = re.compile(r"(?<=[A-Za-z][-_])(\d{1,3}(?:\.\d{1,3}){3})(?=[-_][A-Za-z])")
@@ -133,23 +133,86 @@ def _slug_versao_do_registro(seg, ant, versoes, uso=None):
     return _SLUG_NUM.sub(troca, seg)
 
 
+# Versões com semântica COMPROVADA (nada de serializar o registro inteiro: produto, fabricante, pacote, fonte,
+# plataforma etc. nunca contam). Cada valor precisa ser, por inteiro, um número a.b.c.d — sufixos (-beta, rc1, build…)
+# ou correspondência parcial não contam.
+_V4_EXATA = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
+_FAIXA_PARTE = re.compile(r"^(=|≤|<|≥|>)\s+(\S+)$")          # formato gerado por cve_enrich._faixa / nvd._range_text
+_CORRIGIDA = re.compile(r"^corrigida em\s+(\S+)$")
+_NAO_AFETADA = re.compile(r"^não afetada\s+(.+)$")
+
+
+def _versoes_de_faixa(texto):
+    """'≥ A e < B' | '= A' | '≤ A' … → [A, B]; qualquer parte fora do formato invalida o texto inteiro."""
+    if not isinstance(texto, str):
+        return []
+    out = []
+    for parte in texto.strip().split(" e "):
+        m = _FAIXA_PARTE.match(parte.strip())
+        if not m:
+            return []
+        out.append(m.group(2))
+    return out
+
+
+def _cpe_versao(cpe):
+    """Componente de versão (índice 5) de um CPE 2.3 formatado, respeitando escapes; None se não aplicável."""
+    if not isinstance(cpe, str) or not cpe.startswith("cpe:2.3:"):
+        return None
+    partes, atual, esc = [], [], False
+    for ch in cpe:
+        if esc:
+            atual.append(ch); esc = False
+        elif ch == "\\":
+            esc = True
+        elif ch == ":":
+            partes.append("".join(atual)); atual = []
+        else:
+            atual.append(ch)
+    partes.append("".join(atual))
+    if len(partes) < 6 or partes[5] in ("*", "-", ""):
+        return None
+    return partes[5]
+
+
 def _versoes_estruturadas(v):
-    """Números a.b.c.d presentes nos campos ESTRUTURADOS de versão do próprio registro."""
+    """Números a.b.c.d que o PRÓPRIO registro declara como versão, nos campos de versão:
+    affected[].versions / versions_alt (faixas), affected[].fixed ('corrigida em', 'não afetada'), componente de
+    versão dos CPE (cpe[] e affected[].cpes[]) e, em `rem`, acao.versoes[].versao e produtos…itens[].v/i.
+    Fora: rem.rejeitadas (descartadas pelo próprio parser) e rem.conflitos (fontes divergentes) — sem autoridade."""
     if not isinstance(v, dict):
         return frozenset()
-    fontes = [v.get("affected"), v.get("cpe")]
+    cand = []
+    for a in v.get("affected") or []:
+        if not isinstance(a, dict):
+            continue
+        for t in a.get("versions") or []:
+            cand += _versoes_de_faixa(t)
+        alt = a.get("versions_alt")
+        for ts in (alt.values() if isinstance(alt, dict) else []):
+            for t in ts or []:
+                cand += _versoes_de_faixa(t)
+        for t in a.get("fixed") or []:
+            if isinstance(t, str):
+                m = _CORRIGIDA.match(t.strip())
+                if m:
+                    cand.append(m.group(1))
+                m = _NAO_AFETADA.match(t.strip())
+                if m:
+                    cand += _versoes_de_faixa(m.group(1))
+        for c in a.get("cpes") or []:
+            cand.append(_cpe_versao(c))
+    for c in v.get("cpe") or []:
+        cand.append(_cpe_versao(c))
     rem = v.get("rem") if isinstance(v.get("rem"), dict) else {}
-    a = rem.get("acao") if isinstance(rem.get("acao"), dict) else {}
-    fontes += [x.get("versao") for x in a.get("versoes") or [] if isinstance(x, dict)]
+    acao = rem.get("acao") if isinstance(rem.get("acao"), dict) else {}
+    cand += [x.get("versao") for x in acao.get("versoes") or [] if isinstance(x, dict)]
     for p in rem.get("produtos") or []:
-        for f in (p or {}).get("familias") or [] if isinstance(p, dict) else []:
-            for i in (f or {}).get("itens") or [] if isinstance(f, dict) else []:
+        for f in ((p or {}).get("familias") or []) if isinstance(p, dict) else []:
+            for i in ((f or {}).get("itens") or []) if isinstance(f, dict) else []:
                 if isinstance(i, dict):
-                    fontes += [i.get("v"), i.get("i")]
-    fontes += [x.get("versao") for x in rem.get("rejeitadas") or [] if isinstance(x, dict)]
-    fontes += [c.get(k) for c in rem.get("conflitos") or [] if isinstance(c, dict) for k in ("cna", "adp")]
-    texto = json.dumps(fontes, ensure_ascii=False)
-    return frozenset(m.group(1) for m in _NUM4.finditer(texto))
+                    cand += [i.get("v"), i.get("i")]
+    return frozenset(x for x in cand if isinstance(x, str) and _V4_EXATA.fullmatch(x))
 
 
 def _decodificar(parte):
