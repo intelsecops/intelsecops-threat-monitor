@@ -92,7 +92,7 @@ _VERSAO_SLUG = re.compile(r"(?i)((?:^|[-_/])(?:before|after|through|prior-to|up-
                           r"\d{1,3}(?:\.\d{1,3}){3}(?=$|[-_./])")
 
 
-def _caminho_sem_versoes(path):
+def _caminho_sem_versoes(path, versoes_registro=frozenset()):
     segs = path.split("/")
     out = []
     for i, seg in enumerate(segs):
@@ -100,11 +100,66 @@ def _caminho_sem_versoes(path):
         if _VERSAO_SEG.match(seg) and (seg[:1] in "vV" or ant in _SEG_ANTES):
             out.append("versao")
         else:
-            out.append(_VERSAO_SLUG.sub(lambda m: m.group(1) + "versao", "/" + seg)[1:])
+            seg = _VERSAO_SLUG.sub(lambda m: m.group(1) + "versao", "/" + seg)[1:]
+            out.append(_slug_versao_do_registro(seg, ant, versoes_registro))
     return "/".join(out)
 
 
-def _ref_para_varredura(url):
+# Exceção ESTREITA por registro (só vulns[].refs[].url, só no CAMINHO): um número a.b.c.d dentro de um slug só é
+# tratado como versão quando, CUMULATIVAMENTE: (1) é idêntico a uma versão estruturada do MESMO registro
+# (affected/cpe/campos estruturados de rem); (2) está em contexto de versão de software — entre duas palavras do slug,
+# separado por hífen ou sublinhado ("produto-1.2.3.4-descricao"); (3) não há contexto de rede no segmento nem no
+# segmento anterior. Qualquer outra situação continua sendo endereço (conservador).
+_SLUG_NUM = re.compile(r"(?<=[A-Za-z][-_])(\d{1,3}(?:\.\d{1,3}){3})(?=[-_][A-Za-z])")
+_CTX_REDE = re.compile(r"(?i)(?:^|[^a-z])(ip|ips|ipv4|ipaddr|ip-address|ip_address|addr|address|addresses|host|hosts|"
+                       r"hostname|server|servers|srv|proxy|c2|cnc|ioc|iocs|indicator|indicators|block|blocked|blocklist|"
+                       r"blacklist|denylist|allowlist|whitelist|connect|connection|port|ports|dns|resolver|gateway|gw|"
+                       r"subnet|cidr|netmask|route|lan|wan|endpoint|remote|target|scan|scanner|ping|beacon|domain|url|"
+                       r"network|net|traffic|firewall|exfil|callback)(?=$|[^a-z])")
+_NUM4 = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])")
+
+
+def _slug_versao_do_registro(seg, ant, versoes):
+    if not versoes or _CTX_REDE.search(seg) or _CTX_REDE.search(ant):
+        return seg
+    return _SLUG_NUM.sub(lambda m: "versao" if m.group(1) in versoes else m.group(1), seg)
+
+
+def _versoes_estruturadas(v):
+    """Números a.b.c.d presentes nos campos ESTRUTURADOS de versão do próprio registro."""
+    if not isinstance(v, dict):
+        return frozenset()
+    fontes = [v.get("affected"), v.get("cpe")]
+    rem = v.get("rem") if isinstance(v.get("rem"), dict) else {}
+    a = rem.get("acao") if isinstance(rem.get("acao"), dict) else {}
+    fontes += [x.get("versao") for x in a.get("versoes") or [] if isinstance(x, dict)]
+    for p in rem.get("produtos") or []:
+        for f in (p or {}).get("familias") or [] if isinstance(p, dict) else []:
+            for i in (f or {}).get("itens") or [] if isinstance(f, dict) else []:
+                if isinstance(i, dict):
+                    fontes += [i.get("v"), i.get("i")]
+    fontes += [x.get("versao") for x in rem.get("rejeitadas") or [] if isinstance(x, dict)]
+    fontes += [c.get(k) for c in rem.get("conflitos") or [] if isinstance(c, dict) for k in ("cna", "adp")]
+    texto = json.dumps(fontes, ensure_ascii=False)
+    return frozenset(m.group(1) for m in _NUM4.finditer(texto))
+
+
+def _decodificar(parte):
+    """Decodifica %XX até 3 vezes. (texto, confiável): None se malformado; confiável=False se ainda codificado."""
+    from urllib.parse import unquote
+    atual = parte
+    for _ in range(3):
+        try:
+            novo = unquote(atual, errors="strict")
+        except UnicodeDecodeError:
+            return None, False
+        if novo == atual:
+            return atual, True
+        atual = novo
+    return atual, False
+
+
+def _ref_para_varredura(url, versoes_registro=frozenset()):
     from urllib.parse import urlsplit
     try:
         u = urlsplit(url)
@@ -112,15 +167,28 @@ def _ref_para_varredura(url):
         return url
     if u.scheme.lower() not in ("http", "https"):
         return url
-    return f"{u.scheme}://{u.netloc}{_caminho_sem_versoes(u.path)}?{u.query}#{u.fragment}"
+    caminho, ok = _decodificar(u.path)
+    q, _ = _decodificar(u.query)
+    f, _ = _decodificar(u.fragment)
+    # codificação nunca contorna a varredura: host, parâmetros e fragmento são varridos crus E decodificados
+    extras = " ".join(x for x, cru in ((q, u.query), (f, u.fragment)) if x and x != cru)
+    if caminho is None or not ok or caminho != u.path:
+        # caminho malformado, codificado ou com codificação residual: NENHUMA exceção de versão (nem as já existentes);
+        # varre o cru e o que foi possível decodificar
+        dec = f" {caminho}" if caminho and caminho != u.path else ""
+        return f"{u.scheme}://{u.netloc}{u.path}{dec}?{u.query}#{u.fragment}" + (f" {extras}" if extras else "")
+    return f"{u.scheme}://{u.netloc}{_caminho_sem_versoes(caminho, versoes_registro)}?{u.query}#{u.fragment}" + (f" {extras}" if extras else "")
 
 
-def _refs_para_varredura(vulns):
+def _refs_para_varredura(vulns, originais=None):
+    """`originais`: registros completos (com affected/cpe/rem), na mesma ordem, de onde vêm as versões estruturadas."""
     out = []
-    for v in vulns:
+    for idx, v in enumerate(vulns):
         v = dict(v)
+        base = originais[idx] if isinstance(originais, list) and idx < len(originais) else v
+        versoes = _versoes_estruturadas(base)
         if isinstance(v.get("refs"), list):
-            v["refs"] = [dict(r, url=_ref_para_varredura(r["url"])) if isinstance(r, dict) and isinstance(r.get("url"), str)
+            v["refs"] = [dict(r, url=_ref_para_varredura(r["url"], versoes)) if isinstance(r, dict) and isinstance(r.get("url"), str)
                          else r for r in v["refs"]]
         out.append(v)
     return out
@@ -217,7 +285,7 @@ def check_data(d, cfg, markers):
     # E3B: versões afetadas e CPE também trazem números no formato a.b.c.d.
     scan["vulns"] = [{k: v for k, v in x.items() if k not in ("name", "desc", "affected", "cpe")}
                      for x in d.get("vulns") or []]
-    scan["vulns"] = _refs_para_varredura(scan["vulns"])
+    scan["vulns"] = _refs_para_varredura(scan["vulns"], d.get("vulns") or [])
     for x in scan["vulns"]:
         if "rem" in x:
             x["rem"] = _rem_para_varredura(x["rem"])
@@ -282,8 +350,12 @@ def diagnostico_ipv4(scan, d):
         item = {"campo": caminho, "ocorrencias": n}
         item.update(_contexto_registro(d, caminho))
         itens.append(item)
-    return {"localizacoes_total": len(locs), "ocorrencias_total": sum(n for _, n in locs),
-            "localizacoes": itens, "omitidas": max(0, len(locs) - DIAG_MAX)}
+    gen = ((d.get("run") or {}).get("generation_id") if isinstance(d.get("run"), dict) else None) or ""
+    out = {"regra": "data.json/ipv4-fora-de-iocs", "localizacoes_total": len(locs), "ocorrencias_total": sum(n for _, n in locs),
+           "localizacoes": itens, "omitidas": max(0, len(locs) - DIAG_MAX)}
+    if re.fullmatch(r"\d{8}T\d{6}Z(?:-\d{1,12}-\d{1,3})?", str(gen)):
+        out["geracao"] = gen
+    return out
 
 
 def _emitir_diagnostico_ipv4(scan, d):

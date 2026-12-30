@@ -1,0 +1,126 @@
+"""Barreira de IPv4 × número de versão no caminho de referências de vulnerabilidades — regressão permanente.
+
+Exceção estreita: um número a.b.c.d num slug do CAMINHO de vulns[].refs[].url só é versão quando, ao mesmo tempo,
+(1) é igual a uma versão estruturada do MESMO registro, (2) está entre duas palavras do slug ("produto-1.2.3.4-desc")
+e (3) não há contexto de rede no segmento nem no anterior. Host, parâmetros, fragmento, codificação e demais campos
+continuam protegidos. Sem exceção por CVE, fabricante ou domínio.
+"""
+import contextlib
+import io
+import json
+import os
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "collector"))
+sys.path.insert(0, os.path.join(ROOT, "ops"))
+import public_policy as pp  # noqa: E402
+import verify_public as vp  # noqa: E402
+
+CFG = json.load(open(os.path.join(ROOT, "tests", "dados_publicos", "s044", "config_producao_20261224.json"), encoding="utf-8"))
+VER = "45.33.32.156"           # número que é, ao mesmo tempo, versão estruturada do registro e IPv4 público válido
+BASE = "https://advisories.example.org"
+
+
+def registro(urls, versoes=(VER,), cve="CVE-2026-0100", **extra):
+    v = {"cve": cve, "_src": "NIST NVD", "name": "n", "desc": "d", "refs": [{"url": u} for u in urls],
+         "affected": [{"vendor": "Acme", "product": "Widget", "versions": [f"até {x}" for x in versoes]}]}
+    v.update(extra)
+    return v
+
+
+def reprovado(vulns):
+    d = {"schema_version": pp.SCHEMA_VERSION, "generated_at": "2026-12-30T00:00:00Z", "sources": {}, "news": [],
+         "iocs": [], "vulns": vulns}
+    with contextlib.redirect_stderr(io.StringIO()):
+        return any("IPv4" in p for p in vp.check_data(d, CFG, ()))
+
+
+class Positivos(unittest.TestCase):
+    def test_slug_produto_versao_descricao(self):
+        self.assertFalse(reprovado([registro([f"{BASE}/advisories/acme-widget-{VER}-privilege-escalation"])]))
+
+    def test_sublinhado(self):
+        self.assertFalse(reprovado([registro([f"{BASE}/kb/widget_{VER}_release_notes"])]))
+
+    def test_versao_vinda_de_rem_estruturado(self):
+        v = registro([f"{BASE}/advisories/widget-{VER}-fix"], versoes=())
+        v["rem"] = {"acao": {"versoes": [{"produto": "Widget", "versao": VER}]}}
+        self.assertFalse(reprovado([v]))
+
+    def test_excecoes_existentes_preservadas(self):
+        self.assertFalse(reprovado([registro(["https://github.com/acme/widget/releases/tag/v5.4.3.16"], versoes=())]))
+
+
+class Negativos(unittest.TestCase):
+    def test_versao_nao_pertence_ao_registro(self):
+        self.assertTrue(reprovado([registro([f"{BASE}/advisories/widget-{VER}-rce"], versoes=("1.2.3.4",))]))
+
+    def test_versao_de_outro_registro_nao_vale(self):
+        a = registro([], cve="CVE-2026-0101")
+        b = registro([f"{BASE}/advisories/widget-{VER}-rce"], versoes=(), cve="CVE-2026-0102")
+        self.assertTrue(reprovado([a, b]))
+
+    def test_coincide_com_versao_mas_contexto_de_rede(self):
+        for u in (f"{BASE}/ioc/widget-{VER}-c2-server", f"{BASE}/reports/blocklist-{VER}-host",
+                  f"{BASE}/ip/widget-{VER}-scan", f"{BASE}/advisories/widget-{VER}-dns-gateway",
+                  f"{BASE}/network/widget-{VER}-notes", f"{BASE}/advisories/proxy-{VER}-port"):
+            with self.subTest(u=u):
+                self.assertTrue(reprovado([registro([u])]))
+
+    def test_sem_contexto_de_versao(self):
+        for u in (f"{BASE}/{VER}/", f"{BASE}/advisories/widget-{VER}", f"{BASE}/advisories/{VER}-widget",
+                  f"{BASE}/advisories/widget-{VER}-", f"{BASE}/advisories/widget~{VER}~fix", f"{BASE}/a/9-{VER}-b"):
+            with self.subTest(u=u):
+                self.assertTrue(reprovado([registro([u])]))
+
+    def test_host_parametro_fragmento(self):
+        for u in (f"http://{VER}/advisories/widget-{VER}-fix", f"{BASE}/advisories/widget-1-fix?h={VER}",
+                  f"{BASE}/advisories/widget-1-fix#{VER}", f"http://{VER}:8080/x"):
+            with self.subTest(u=u):
+                self.assertTrue(reprovado([registro([u])]))
+
+    def test_codificacao_nao_contorna(self):
+        enc = VER.replace(".", "%2E")
+        for u in (f"{BASE}/advisories/widget-{enc}-fix",                    # versão codificada: sem exceção
+                  f"{BASE}/ioc/%34%35.33.32.156/",                          # IP codificado no caminho
+                  f"{BASE}/x?h=%34%35.33.32.156",                           # IP codificado no parâmetro
+                  f"{BASE}/x#%34%35.33.32.156",                             # IP codificado no fragmento
+                  f"{BASE}/advisories/widget-{VER}-%2525zz-fix",            # codificação residual (dupla/tripla)
+                  f"{BASE}/advisories/widget-{VER}-%ff-fix"):               # malformado
+            with self.subTest(u=u):
+                self.assertTrue(reprovado([registro([u])]))
+
+    def test_excecao_restrita_a_refs(self):
+        u = f"{BASE}/advisories/widget-{VER}-fix"
+        v = registro([])
+        v["rem"] = {"acao": {"versoes": [{"produto": "Widget", "versao": VER}], "patch": [u]}}
+        self.assertTrue(reprovado([v]))                                     # URL de remediação: sem a exceção
+        self.assertTrue(reprovado([registro([], product=f"Widget {VER}")]))  # outro campo: sem exceção
+
+
+class SemExcecaoEspecifica(unittest.TestCase):
+    def test_codigo_sem_cve_fabricante_ou_dominio(self):
+        src = open(os.path.join(ROOT, "ops", "verify_public.py"), encoding="utf-8").read().lower()
+        for termo in ("cve-2026-160797", "vulncheck", "wordpress", "simple-client-dashboard"):
+            self.assertNotIn(termo, src)
+
+
+class Diagnostico(unittest.TestCase):
+    def test_regra_e_geracao(self):
+        d = {"schema_version": pp.SCHEMA_VERSION, "generated_at": "2026-12-30T00:00:00Z", "sources": {}, "news": [],
+             "iocs": [], "run": {"generation_id": "20261230T010000Z-1-1"},
+             "vulns": [registro([f"{BASE}/advisories/widget-{VER}-rce"], versoes=())]}
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            vp.check_data(d, CFG, ())
+        diag = json.loads(err.getvalue().split("diagnostico_ipv4: ", 1)[1])
+        self.assertEqual(diag["regra"], "data.json/ipv4-fora-de-iocs")
+        self.assertEqual(diag["geracao"], "20261230T010000Z-1-1")
+        self.assertEqual(diag["localizacoes"][0]["campo"], "vulns[0].refs[0].url")
+        self.assertNotIn(VER, err.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
