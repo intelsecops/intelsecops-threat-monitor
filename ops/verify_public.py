@@ -92,7 +92,7 @@ _VERSAO_SLUG = re.compile(r"(?i)((?:^|[-_/])(?:before|after|through|prior-to|up-
                           r"\d{1,3}(?:\.\d{1,3}){3}(?=$|[-_./])")
 
 
-def _caminho_sem_versoes(path, versoes_registro=frozenset()):
+def _caminho_sem_versoes(path, versoes_registro=frozenset(), uso=None):
     segs = path.split("/")
     out = []
     for i, seg in enumerate(segs):
@@ -101,7 +101,7 @@ def _caminho_sem_versoes(path, versoes_registro=frozenset()):
             out.append("versao")
         else:
             seg = _VERSAO_SLUG.sub(lambda m: m.group(1) + "versao", "/" + seg)[1:]
-            out.append(_slug_versao_do_registro(seg, ant, versoes_registro))
+            out.append(_slug_versao_do_registro(seg, ant, versoes_registro, uso))
     return "/".join(out)
 
 
@@ -119,10 +119,18 @@ _CTX_REDE = re.compile(r"(?i)(?:^|[^a-z])(ip|ips|ipv4|ipaddr|ip-address|ip_addre
 _NUM4 = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])")
 
 
-def _slug_versao_do_registro(seg, ant, versoes):
+def _slug_versao_do_registro(seg, ant, versoes, uso=None):
+    """Cada número é avaliado individualmente: só o que casa com versão do registro é neutralizado; os demais seguem
+    para a varredura. `uso` (lista) recebe 1 por neutralização, para auditoria (sem valor)."""
     if not versoes or _CTX_REDE.search(seg) or _CTX_REDE.search(ant):
         return seg
-    return _SLUG_NUM.sub(lambda m: "versao" if m.group(1) in versoes else m.group(1), seg)
+    def troca(m):
+        if m.group(1) in versoes:
+            if uso is not None:
+                uso.append(1)
+            return "versao"
+        return m.group(1)
+    return _SLUG_NUM.sub(troca, seg)
 
 
 def _versoes_estruturadas(v):
@@ -159,7 +167,7 @@ def _decodificar(parte):
     return atual, False
 
 
-def _ref_para_varredura(url, versoes_registro=frozenset()):
+def _ref_para_varredura(url, versoes_registro=frozenset(), uso=None):
     from urllib.parse import urlsplit
     try:
         u = urlsplit(url)
@@ -177,19 +185,31 @@ def _ref_para_varredura(url, versoes_registro=frozenset()):
         # varre o cru e o que foi possível decodificar
         dec = f" {caminho}" if caminho and caminho != u.path else ""
         return f"{u.scheme}://{u.netloc}{u.path}{dec}?{u.query}#{u.fragment}" + (f" {extras}" if extras else "")
-    return f"{u.scheme}://{u.netloc}{_caminho_sem_versoes(caminho, versoes_registro)}?{u.query}#{u.fragment}" + (f" {extras}" if extras else "")
+    return f"{u.scheme}://{u.netloc}{_caminho_sem_versoes(caminho, versoes_registro, uso)}?{u.query}#{u.fragment}" + (f" {extras}" if extras else "")
 
 
-def _refs_para_varredura(vulns, originais=None):
-    """`originais`: registros completos (com affected/cpe/rem), na mesma ordem, de onde vêm as versões estruturadas."""
+def _refs_para_varredura(vulns, originais=None, auditoria=None):
+    """`originais`: registros completos (com affected/cpe/rem), na mesma ordem, de onde vêm as versões estruturadas.
+    `auditoria` (lista): recebe, por URL em que a exceção foi usada, {regra, cve, campo, usos} — nunca valor ou URL."""
     out = []
     for idx, v in enumerate(vulns):
         v = dict(v)
         base = originais[idx] if isinstance(originais, list) and idx < len(originais) else v
         versoes = _versoes_estruturadas(base)
         if isinstance(v.get("refs"), list):
-            v["refs"] = [dict(r, url=_ref_para_varredura(r["url"], versoes)) if isinstance(r, dict) and isinstance(r.get("url"), str)
-                         else r for r in v["refs"]]
+            novas = []
+            for j, r in enumerate(v["refs"]):
+                if isinstance(r, dict) and isinstance(r.get("url"), str):
+                    uso = []
+                    r = dict(r, url=_ref_para_varredura(r["url"], versoes, uso))
+                    if uso and auditoria is not None:
+                        cve = base.get("cve") if isinstance(base, dict) else None
+                        item = {"regra": "refs/versao-do-registro", "campo": f"vulns[{idx}].refs[{j}].url", "usos": len(uso)}
+                        if isinstance(cve, str) and re.fullmatch(r"CVE-\d{4}-\d{4,7}", cve):
+                            item["cve"] = cve
+                        auditoria.append(item)
+                novas.append(r)
+            v["refs"] = novas
         out.append(v)
     return out
 
@@ -285,7 +305,10 @@ def check_data(d, cfg, markers):
     # E3B: versões afetadas e CPE também trazem números no formato a.b.c.d.
     scan["vulns"] = [{k: v for k, v in x.items() if k not in ("name", "desc", "affected", "cpe")}
                      for x in d.get("vulns") or []]
-    scan["vulns"] = _refs_para_varredura(scan["vulns"], d.get("vulns") or [])
+    auditoria = []
+    scan["vulns"] = _refs_para_varredura(scan["vulns"], d.get("vulns") or [], auditoria)
+    if auditoria:
+        _emitir_auditoria_excecao(auditoria, d)
     for x in scan["vulns"]:
         if "rem" in x:
             x["rem"] = _rem_para_varredura(x["rem"])
@@ -356,6 +379,19 @@ def diagnostico_ipv4(scan, d):
     if re.fullmatch(r"\d{8}T\d{6}Z(?:-\d{1,12}-\d{1,3})?", str(gen)):
         out["geracao"] = gen
     return out
+
+
+def _emitir_auditoria_excecao(auditoria, d):
+    """Todo uso da exceção de versão é contabilizado em stderr: regra, CVE, campo e quantidade (sem valor/URL/hash)."""
+    try:
+        gen = ((d.get("run") or {}).get("generation_id") if isinstance(d.get("run"), dict) else None) or ""
+        out = {"regra": "refs/versao-do-registro", "urls": len(auditoria), "usos": sum(x["usos"] for x in auditoria),
+               "itens": auditoria[:DIAG_MAX], "omitidos": max(0, len(auditoria) - DIAG_MAX)}
+        if re.fullmatch(r"\d{8}T\d{6}Z(?:-\d{1,12}-\d{1,3})?", str(gen)):
+            out["geracao"] = gen
+        sys.stderr.write("excecao_versao_referencia: " + json.dumps(out, ensure_ascii=False, sort_keys=True) + "\n")
+    except Exception as e:
+        sys.stderr.write(f"excecao_versao_referencia: indisponivel ({e.__class__.__name__})\n")
 
 
 def _emitir_diagnostico_ipv4(scan, d):

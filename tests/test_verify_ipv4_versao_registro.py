@@ -122,5 +122,60 @@ class Diagnostico(unittest.TestCase):
         self.assertNotIn(VER, err.getvalue())
 
 
+class CondicoesRevisaoConjunta(unittest.TestCase):
+    def test_nunca_substring_de_token_maior(self):
+        # a exceção só neutraliza o número inteiro, delimitado no segmento; como parte de token maior nunca é usada
+        for seg in (f"widget-x{VER}-fix", f"widget-{VER}x-fix", f"widget-1{VER}-fix", f"widget-{VER}9-fix",
+                    f"widget-{VER}.1-fix", f"widget-9.{VER}-fix", f"widget{VER}-fix", f"widget-{VER}fix"):
+            with self.subTest(seg=seg):
+                uso = []
+                self.assertEqual(vp._slug_versao_do_registro(seg, "advisories", frozenset({VER}), uso), seg)
+                self.assertEqual(uso, [])
+        # e o que ainda for endereço continua reprovando
+        for u in (f"{BASE}/advisories/widget-x{VER}-fix", f"{BASE}/advisories/widget-{VER}x-fix"):
+            with self.subTest(u=u):
+                self.assertTrue(reprovado([registro([u])]))
+
+    def test_cada_ocorrencia_validada_individualmente(self):
+        for u in (f"{BASE}/advisories/widget-{VER}-fix/report-8.8.4.4-notes",      # versão + endereço em outro segmento
+                  f"{BASE}/advisories/widget-{VER}-to-8.8.4.4-fix",                # versão + endereço no mesmo segmento
+                  f"{BASE}/advisories/widget-{VER}-fix?x=8.8.4.4"):                # versão + endereço no parâmetro
+            with self.subTest(u=u):
+                self.assertTrue(reprovado([registro([u])]))
+        self.assertFalse(reprovado([registro([f"{BASE}/advisories/widget-{VER}-to-1.2.3.4-fix"], versoes=(VER, "1.2.3.4"))]))
+
+    def test_isolamento_entre_registros(self):
+        a = registro([f"{BASE}/advisories/widget-{VER}-fix"], cve="CVE-2026-0201")                        # versão própria
+        b = registro([f"{BASE}/advisories/widget-{VER}-fix"], versoes=("9.9.9.1",), cve="CVE-2026-0202")  # versão alheia
+        self.assertFalse(reprovado([a]))
+        self.assertTrue(reprovado([a, b]))
+        self.assertTrue(reprovado([b, a]))
+
+    def test_uso_da_excecao_auditado_sem_valor(self):
+        d = {"schema_version": pp.SCHEMA_VERSION, "generated_at": "2026-12-30T00:00:00Z", "sources": {}, "news": [],
+             "iocs": [], "run": {"generation_id": "20261230T010000Z-1-1"},
+             "vulns": [registro([f"{BASE}/advisories/widget-{VER}-fix", f"{BASE}/x"], cve="CVE-2026-0301")]}
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            probs = vp.check_data(d, CFG, ())
+        self.assertFalse([p for p in probs if "IPv4" in p])
+        aud = json.loads(err.getvalue().split("excecao_versao_referencia: ", 1)[1].splitlines()[0])
+        self.assertEqual(aud["regra"], "refs/versao-do-registro")
+        self.assertEqual(aud["usos"], 1)
+        self.assertEqual(aud["geracao"], "20261230T010000Z-1-1")
+        self.assertEqual(aud["itens"], [{"regra": "refs/versao-do-registro", "cve": "CVE-2026-0301",
+                                         "campo": "vulns[0].refs[0].url", "usos": 1}])
+        for proibido in (VER, "advisories", "widget", BASE, "sha"):
+            self.assertNotIn(proibido, err.getvalue())
+
+    def test_sem_uso_sem_auditoria(self):
+        d = {"schema_version": pp.SCHEMA_VERSION, "generated_at": "2026-12-30T00:00:00Z", "sources": {}, "news": [],
+             "iocs": [], "vulns": [registro([f"{BASE}/x"])]}
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            vp.check_data(d, CFG, ())
+        self.assertNotIn("excecao_versao_referencia", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
