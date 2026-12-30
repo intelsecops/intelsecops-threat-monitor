@@ -156,7 +156,8 @@ def _versoes_de_faixa(texto):
 
 
 def _cpe_versao(cpe):
-    """Componente de versão (índice 5) de um CPE 2.3 formatado, respeitando escapes; None se não aplicável."""
+    """Componente de versão (índice 5) de um CPE 2.3 formatado (exatamente 13 componentes, escapes respeitados);
+    None se não aplicável ou malformado."""
     if not isinstance(cpe, str) or not cpe.startswith("cpe:2.3:"):
         return None
     partes, atual, esc = [], [], False
@@ -169,8 +170,11 @@ def _cpe_versao(cpe):
             partes.append("".join(atual)); atual = []
         else:
             atual.append(ch)
+    if esc:                                   # escape final incompleto: CPE malformado
+        return None
     partes.append("".join(atual))
-    if len(partes) < 6 or partes[5] in ("*", "-", ""):
+    # NISTIR 7695, 6.2.1: "cpe" + "2.3" + 11 atributos = exatamente 13 componentes (truncado ou excedente: inválido)
+    if len(partes) != 13 or partes[5] in ("*", "-", ""):
         return None
     return partes[5]
 

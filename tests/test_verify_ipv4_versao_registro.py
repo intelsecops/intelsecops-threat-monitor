@@ -216,6 +216,20 @@ class SomenteCamposDeVersao(unittest.TestCase):
             with self.subTest(c=c):
                 self.assertTrue(reprovado([self.com_affected(cpes=[c])]))
 
+    def test_cpe_com_exatamente_13_componentes(self):
+        ok = f"cpe:2.3:a:acme:widget:{VER}:*:*:*:*:*:*:*"
+        self.assertFalse(reprovado([self.com_affected(cpes=[ok])]))
+        self.assertFalse(reprovado([self.com_affected(cpes=[f"cpe:2.3:a:ac\\:me:widget:{VER}:*:*:*:*:*:*:*"])]))  # escape respeitado
+        for c in (f"cpe:2.3:a:acme:widget:{VER}",                               # truncado (6)
+                  f"cpe:2.3:a:acme:widget:{VER}:*:*:*:*:*:*",                   # truncado (12)
+                  f"cpe:2.3:a:acme:widget:{VER}:*:*:*:*:*:*:*:*",               # excedente (14)
+                  f"cpe:2.3:a:acme:widget:{VER}:*:*:*:*:*:*:*\\",             # escape final incompleto
+                  f"cpe:2.3:a:acme:widget:{VER}:*:*:*:*:*:*:\\"):             # escape final incompleto (13 partes)
+            with self.subTest(c=c):
+                self.assertTrue(reprovado([self.com_affected(cpes=[c])]))
+                v = registro([self.URL], versoes=()); v["cpe"] = [c]
+                self.assertTrue(reprovado([v]))
+
     def test_faixas_reconhecidas(self):
         for t in (f"= {VER}", f"≤ {VER}", f"< {VER}", f"≥ 1.0 e < {VER}", f"> {VER} e ≤ 9.9"):
             with self.subTest(t=t):
