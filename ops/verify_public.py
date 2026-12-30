@@ -224,7 +224,74 @@ def check_data(d, cfg, markers):
     ips = real_ipv4s(json.dumps(scan, ensure_ascii=False))
     if ips:
         problems.append(f"data.json: IPv4 real fora de iocs[]: {len(set(ips))} endereço(s)")
+        _emitir_diagnostico_ipv4(scan, d)
     return problems
+
+
+# Diagnóstico da barreira de IPv4 (instrumentação; NÃO participa da decisão).
+# Percorre exatamente o mesmo objeto varrido acima e informa ONDE houve ocorrência: caminho do campo, índice do
+# registro, CVE e fonte (_src/src) quando existirem. Nunca informa o valor encontrado, o endereço, o texto do campo
+# nem o registro. Saída em stderr, uma linha JSON, limitada a DIAG_MAX localizações (com o total).
+DIAG_MAX = 20
+
+
+def _localizar_ipv4(obj, caminho=""):
+    """[(caminho, quantidade)] de cada string (valor ou chave) com IPv4 real fora dos blocos de documentação."""
+    out = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            n = len(real_ipv4s(str(k)))
+            nome = "<chave-com-ocorrencia>" if n else (str(k) if len(str(k)) <= 60 else "<chave-longa>")   # nunca reproduz a chave
+            ck = f"{caminho}.{nome}" if caminho else nome
+            if n:
+                out.append((f"{ck} (nome do campo)", n))
+            out += _localizar_ipv4(v, ck)
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            out += _localizar_ipv4(v, f"{caminho}[{i}]")
+    elif isinstance(obj, str):
+        n = len(real_ipv4s(obj))
+        if n:
+            out.append((caminho, n))
+    return out
+
+
+def _contexto_registro(d, caminho):
+    """Índice, CVE e fonte do registro de nível superior indicado pelo caminho (ex.: vulns[17].product)."""
+    m = re.match(r"^([A-Za-z_]+)\[(\d+)\]", caminho)
+    if not m:
+        return {"secao": caminho.split(".")[0].split("[")[0]}
+    secao, i = m.group(1), int(m.group(2))
+    ctx = {"secao": secao, "indice": i}
+    lista = d.get(secao)
+    reg = lista[i] if isinstance(lista, list) and i < len(lista) and isinstance(lista[i], dict) else {}
+    cve = reg.get("cve")
+    if isinstance(cve, str) and re.fullmatch(r"CVE-\d{4}-\d{4,7}", cve):
+        ctx["cve"] = cve
+    for chave in ("_src", "src"):
+        f = reg.get(chave)
+        if isinstance(f, str) and len(f) <= 80 and not real_ipv4s(f):
+            ctx["fonte" if chave == "_src" else "fonte_campo"] = f
+    return ctx
+
+
+def diagnostico_ipv4(scan, d):
+    locs = _localizar_ipv4(scan)
+    itens = []
+    for caminho, n in locs[:DIAG_MAX]:
+        item = {"campo": caminho, "ocorrencias": n}
+        item.update(_contexto_registro(d, caminho))
+        itens.append(item)
+    return {"localizacoes_total": len(locs), "ocorrencias_total": sum(n for _, n in locs),
+            "localizacoes": itens, "omitidas": max(0, len(locs) - DIAG_MAX)}
+
+
+def _emitir_diagnostico_ipv4(scan, d):
+    try:
+        diag = diagnostico_ipv4(scan, d)
+        sys.stderr.write("diagnostico_ipv4: " + json.dumps(diag, ensure_ascii=False, sort_keys=True) + "\n")
+    except Exception as e:   # o diagnóstico nunca altera nem interrompe a verificação
+        sys.stderr.write(f"diagnostico_ipv4: indisponivel ({e.__class__.__name__})\n")
 
 
 HQ_STATES = {"experimental", "em_revisao", "validada_laboratorio", "validada_ambiente_autorizado",
